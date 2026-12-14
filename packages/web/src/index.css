@@ -206,7 +206,11 @@
   background: color-mix(in oklch, var(--foreground) 22%, transparent);
 }
 
-/* Studio React Flow refinements */
+/* Studio React Flow refinements (keep light scheme in @xyflow/react v13+) */
+.react-flow {
+  color-scheme: light;
+  --xy-background-color: transparent;
+}
 .react-flow__pane {
   cursor: grab;
 }

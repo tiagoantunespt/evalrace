@@ -7,30 +7,28 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
   build: {
     rollupOptions: {
       output: {
-        manualChunks: {
-          react: ["react", "react-dom", "@tanstack/react-query"],
-          xyflow: ["@xyflow/react"],
-          recharts: ["recharts"],
-          markdown: ["react-markdown", "remark-gfm"],
-          radix: [
-            "@radix-ui/react-dialog",
-            "@radix-ui/react-label",
-            "@radix-ui/react-scroll-area",
-            "@radix-ui/react-select",
-            "@radix-ui/react-separator",
-            "@radix-ui/react-slot",
-            "@radix-ui/react-switch",
-            "@radix-ui/react-tabs",
-            "@radix-ui/react-toggle",
-            "@radix-ui/react-toggle-group",
-            "@radix-ui/react-tooltip",
-          ],
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined
+          if (
+            id.includes("/react/") ||
+            id.includes("/react-dom/") ||
+            id.includes("/@tanstack/react-query/")
+          ) {
+            return "react"
+          }
+          if (id.includes("/@xyflow/react/")) return "xyflow"
+          if (id.includes("/recharts/")) return "recharts"
+          if (id.includes("/react-markdown/") || id.includes("/remark-gfm/")) {
+            return "markdown"
+          }
+          if (id.includes("/@radix-ui/")) return "radix"
+          return undefined
         },
       },
     },

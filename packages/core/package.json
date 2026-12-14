@@ -60,7 +60,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/tiagoantunespt/evalrace.git",
+    "url": "git+https://github.com/tiagoantunespt/evalrace.git",
     "directory": "packages/core"
   },
   "scripts": {
@@ -72,6 +72,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^22.13.0"
+    "@types/node": "^26.6.12"
   }
 }

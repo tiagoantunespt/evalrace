@@ -6,7 +6,7 @@
   "type": "module",
   "description": "Open-source local-first AI agent evaluation and model selection studio with MCP harness onboarding and live model races.",
   "bin": {
-    "evalrace": "./dist/index.js"
+    "evalrace": "dist/index.js"
   },
   "files": [
     "dist",
@@ -36,7 +36,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/tiagoantunespt/evalrace.git",
+    "url": "git+https://github.com/tiagoantunespt/evalrace.git",
     "directory": "packages/cli"
   },
   "scripts": {
@@ -49,6 +49,6 @@
     "@evalrace/server": "^0.2.0"
   },
   "devDependencies": {
-    "@types/node": "^22.13.0"
+    "@types/node": "^26.6.12"
   }
 }
