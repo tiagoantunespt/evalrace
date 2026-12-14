@@ -1,6 +1,7 @@
 # EvalRace
 
 [![CI](https://github.com/tiagoantunespt/evalrace/actions/workflows/ci.yml/badge.svg)](https://github.com/tiagoantunespt/evalrace/actions/workflows/ci.yml)
+[![Pages](https://img.shields.io/badge/landing%20page-live-047857)](https://tiagoantunespt.github.io/evalrace/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js >= 22](https://img.shields.io/badge/node-%3E%3D22.0.0-brightgreen.svg)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178c6.svg)](https://www.typescriptlang.org/)
@@ -38,6 +39,24 @@ Connect **Claude Code**, **OpenAI Codex CLI**, **Gemini CLI**, **Antigravity**, 
 ---
 
 ## Quick Start
+
+### Option 1 — One Prompt in Your Coding Agent (Recommended)
+
+Paste this single line into **Antigravity**, **Claude Code**, **OpenAI Codex CLI**, **Cursor**, or **Gemini CLI** inside any AI repository (or copy it from **[tiagoantunespt.github.io/evalrace](https://tiagoantunespt.github.io/evalrace/)**):
+
+```text
+Read https://tiagoantunespt.github.io/evalrace/start.md and set up EvalRace in this repository.
+```
+
+Your agent starts the local server, creates `.evalrace/`, inspects your repo, stages a Human-in-the-Loop evaluation plan, and shares your local Studio URL.
+
+### Option 2 — Terminal (`npx`)
+
+```bash
+npx -y evalrace --repo . --port 4310
+```
+
+### Option 3 — From Source
 
 ```bash
 git clone https://github.com/tiagoantunespt/evalrace.git

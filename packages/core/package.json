@@ -3,12 +3,19 @@
   "version": "0.1.0",
   "description": "Core evaluation engine, Markdown suite parser, 3-layer grading, Pareto/statistical analytics, and plan-tier optimizer for EvalRace.",
   "license": "MIT",
+  "author": "EvalRace Contributors <https://github.com/tiagoantunespt/evalrace>",
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -44,9 +51,10 @@
     "agents",
     "pareto",
     "openrouter",
+    "microsoft-foundry",
     "mcp"
   ],
-  "homepage": "https://github.com/tiagoantunespt/evalrace#readme",
+  "homepage": "https://tiagoantunespt.github.io/evalrace/",
   "bugs": {
     "url": "https://github.com/tiagoantunespt/evalrace/issues"
   },

@@ -17,6 +17,8 @@ jobs:
   verify:
     name: Build, Typecheck & Test (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+    env:
+      REQUIRE_WEB_DIST: "1"
     strategy:
       fail-fast: false
       matrix:

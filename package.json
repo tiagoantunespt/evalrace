@@ -13,6 +13,7 @@
     "typecheck": "npm --workspace @evalrace/core run typecheck && npm --workspace @evalrace/server run typecheck && npm --workspace @evalrace/web run typecheck && npm --workspace evalrace run typecheck",
     "test": "npm --workspace @evalrace/core run test && npm --workspace @evalrace/server run test",
     "check": "npm run build && npm run typecheck && npm test",
+    "release:verify": "REQUIRE_WEB_DIST=1 npm run check && npm pack --dry-run --workspace @evalrace/core && npm pack --dry-run --workspace @evalrace/server && npm pack --dry-run --workspace evalrace",
     "clean": "node -e \"const fs=require('node:fs');for(const p of ['packages/core/dist','packages/server/dist','packages/web/dist','packages/cli/dist','packages/cli/web-dist','packages/web/tsconfig.tsbuildinfo','packages/server/src/mcp-app/generated-html.ts'])fs.rmSync(p,{recursive:true,force:true})\"",
     "start": "node packages/cli/dist/index.js"
   },

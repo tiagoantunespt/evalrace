@@ -1,0 +1,123 @@
+name: Release & Publish npm
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Verify build, versions, and tarballs without publishing to npm"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Verify & Publish (@evalrace/core, @evalrace/server, evalrace)
+    runs-on: ubuntu-latest
+    env:
+      REQUIRE_WEB_DIST: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Ensure npm >= 11.5.1 for Trusted Publishing (OIDC)
+        run: npm install -g npm@latest && npm --version
+
+      - name: Verify package versions and internal dependency pins
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkgs = [
+              "package.json",
+              "packages/core/package.json",
+              "packages/server/package.json",
+              "packages/cli/package.json",
+              "packages/web/package.json",
+            ].map((p) => ({ path: p, json: JSON.parse(fs.readFileSync(p, "utf8")) }));
+            const version = pkgs[0].json.version;
+            for (const { path, json } of pkgs) {
+              if (json.version !== version) {
+                console.error(`Version mismatch in ${path}: ${json.version} !== ${version}`);
+                process.exit(1);
+              }
+              for (const dep of ["@evalrace/core", "@evalrace/server"]) {
+                const range = json.dependencies && json.dependencies[dep];
+                if (range && range !== `^${version}`) {
+                  console.error(`Expected ${path} dependency ${dep} to be ^${version}, got ${range}`);
+                  process.exit(1);
+                }
+              }
+            }
+            if (process.env.IS_TAG === "true") {
+              const tagVersion = process.env.GITHUB_REF_NAME.replace(/^v/, "");
+              if (tagVersion !== version) {
+                console.error(`Git tag v${tagVersion} does not match package.json version ${version}`);
+                process.exit(1);
+              }
+            }
+            console.log(`All workspace packages verified at v${version}`);
+          '
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build, typecheck, and run test suite
+        run: npm run check
+
+      - name: Smoke check CLI & inspect npm tarballs
+        run: |
+          node packages/cli/dist/index.js --version
+          node packages/cli/dist/index.js --help > /dev/null
+          npm pack --dry-run --workspace @evalrace/core
+          npm pack --dry-run --workspace @evalrace/server
+          npm pack --dry-run --workspace evalrace
+
+      - name: Publish packages to npm with Sigstore provenance
+        if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            (umask 077 && printf '//registry.npmjs.org/:_authToken=%s\n' "${NPM_TOKEN}" >> "${HOME}/.npmrc")
+          fi
+          publish_if_missing() {
+            local ws="$1"
+            local ver
+            ver=$(node -p "require('./$2/package.json').version")
+            if npm view "${ws}@${ver}" version >/dev/null 2>&1; then
+              echo "Skipping ${ws}@${ver} (already published on npm)"
+              return 0
+            fi
+            echo "Publishing ${ws}@${ver}..."
+            npm publish --workspace "$ws" --provenance --access public
+          }
+          publish_if_missing "@evalrace/core" "packages/core"
+          publish_if_missing "@evalrace/server" "packages/server"
+          publish_if_missing "evalrace" "packages/cli"
+
+      - name: Create GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release create "${GITHUB_REF_NAME}" --title "EvalRace ${GITHUB_REF_NAME}" --generate-notes
+          fi
