@@ -5,6 +5,18 @@ All notable changes to EvalRace will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-14
+
+### Changed
+
+- **MCP SDK v2 & MCP Apps v2:** Migrated `@evalrace/server` from `@modelcontextprotocol/sdk` v1 to `@modelcontextprotocol/server@^2.5.0` and `@modelcontextprotocol/ext-apps@^2.0.4`, reducing total transitive dependencies from 542 to 304 (0 vulnerabilities).
+- **Latest Dependencies Across Monorepo:** Upgraded `hono` (`5.0.1`), `@hono/node-server` (`2.1.12`), `@xyflow/react` (`13.1.0`), `lucide-react` (`1.90.0`), `typescript` (`7.0.2`), `vite` (`8.4.2` / Rolldown — ~9× faster web builds), `@vitejs/plugin-react` (`6.3.1`), `esbuild` (`0.28.2`), `@types/node` (`26.6.12`), `@types/react` (`19.3.4`), `concurrently` (`10.1.0`), and GitHub Actions (`checkout@v7`, `setup-node@v7`, `configure-pages@v6`, `upload-pages-artifact@v5`, `deploy-pages@v5`).
+
+### Fixed
+
+- **React Flow v13 Light Mode:** Pinned `.react-flow { color-scheme: light; }` in `packages/web/src/index.css` so the Live Arena canvas stays crisp light mode even when macOS/OS Dark Mode is enabled.
+- **Release & Pages Workflows:** GitHub Releases now automatically publish the matching `CHANGELOG.md` section as release notes; GitHub Pages now runs separate `build` → `deploy` jobs to prevent the artifact-indexing race; normalized `bin` and `repository.url` manifests across all publishable packages.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

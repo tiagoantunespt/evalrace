@@ -1,6 +1,6 @@
 {
   "name": "evalrace",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "MIT",
   "author": "EvalRace Contributors <https://github.com/tiagoantunespt/evalrace>",
   "type": "module",
@@ -45,8 +45,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@evalrace/core": "^0.2.0",
-    "@evalrace/server": "^0.2.0"
+    "@evalrace/core": "^0.2.1",
+    "@evalrace/server": "^0.2.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12"
