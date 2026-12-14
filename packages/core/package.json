@@ -1,6 +1,6 @@
 {
   "name": "@evalrace/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Core evaluation engine, Markdown suite parser, 3-layer grading, Pareto/statistical analytics, and plan-tier optimizer for EvalRace.",
   "license": "MIT",
   "author": "EvalRace Contributors <https://github.com/tiagoantunespt/evalrace>",

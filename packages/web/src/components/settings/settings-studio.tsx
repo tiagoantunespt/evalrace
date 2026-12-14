@@ -1,8 +1,12 @@
 import { useState } from "react"
-import { Check, ExternalLink, Plus, Save, Server, Trash2 } from "lucide-react"
+import { Bot, Check, ExternalLink, Plus, Save, Server, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
-import type { ModelProviderConfig, ModelProviderKind } from "@evalrace/core"
+import type {
+  AgentTarget,
+  ModelProviderConfig,
+  ModelProviderKind,
+} from "@evalrace/core"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -104,9 +108,11 @@ const UI_PROVIDER_PRESETS: Array<{
 
 export function SettingsStudio({
   config,
+  agents: resolvedAgents = [],
   onOpenRace,
 }: {
   config: ClientEvalRaceConfig
+  agents?: AgentTarget[]
   onOpenRace: (runId: string) => void
 }) {
   const [openRouterKey, setOpenRouterKey] = useState(config.openRouterApiKey)
@@ -138,6 +144,60 @@ export function SettingsStudio({
   const [defaultProviderId, setDefaultProviderId] = useState(
     config.defaultProviderId || config.providers?.[0]?.id || "openrouter",
   )
+  const [agentsDraft, setAgentsDraft] = useState<AgentTarget[]>(
+    config.agents && config.agents.length > 0 ? config.agents : resolvedAgents,
+  )
+
+  const addAgent = () => {
+    const idx = agentsDraft.length + 1
+    setAgentsDraft((prev) => [
+      ...prev,
+      {
+        id: `agent-${idx}`,
+        name: `Agent ${idx}`,
+        description: "",
+        executionMode: config.executionMode,
+        adapterCommand: config.adapterCommand ?? "",
+        datasetName: config.activeDataset,
+      },
+    ])
+  }
+
+  const updateAgent = (index: number, patch: Partial<AgentTarget>) => {
+    setAgentsDraft((prev) =>
+      prev.map((a, i) => (i === index ? { ...a, ...patch } : a)),
+    )
+  }
+
+  const removeAgent = (index: number) => {
+    setAgentsDraft((prev) => prev.filter((_, i) => i !== index))
+  }
+
+  const handleSaveAgents = () => {
+    const cleaned = agentsDraft
+      .filter((a) => a.id.trim() && a.name.trim())
+      .map((a) => ({
+        ...a,
+        id: a.id.trim(),
+        name: a.name.trim(),
+        description: a.description?.trim() ?? "",
+        adapterCommand: a.adapterCommand?.trim() || undefined,
+        datasetName: a.datasetName?.trim() || undefined,
+        entrypoint: a.entrypoint?.trim() || undefined,
+      }))
+    patchConfig.mutate(
+      { agents: cleaned },
+      {
+        onSuccess: () => {
+          toast.success(
+            cleaned.length > 0
+              ? `Saved ${cleaned.length} agent target${cleaned.length === 1 ? "" : "s"}`
+              : "Cleared multi-agent list (single-agent mode)",
+          )
+        },
+      },
+    )
+  }
 
   const patchConfig = useOptimisticPatchConfig()
   const saveProviders = useSaveProviders()
@@ -393,6 +453,153 @@ export function SettingsStudio({
               </div>
             )
           })}
+        </CardContent>
+      </Card>
+
+      {/* Multi-Agent Targets Card */}
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <Bot className="size-4 text-muted-foreground" />
+              Agents (Multi-Agent Targets)
+            </CardTitle>
+            <CardDescription className="mt-1">
+              Optional. Configure 2+ agents if this repository contains multiple
+              distinct AI agents — unlocks the sidebar Agent Switcher, per-agent
+              adapters, and scoped views. Leave empty for single-agent repos.
+            </CardDescription>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="outline" onClick={addAgent}>
+              <Plus className="size-3.5" />
+              Add Agent
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleSaveAgents}
+              disabled={patchConfig.isPending}
+            >
+              <Save className="size-3.5" />
+              Save Agents
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          {agentsDraft.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              Single-agent mode active. Click <strong>Add Agent</strong> if this
+              repo has multiple agents (e.g., SQL Analytics Agent, Support
+              Triage Agent).
+            </p>
+          ) : (
+            agentsDraft.map((ag, idx) => (
+              <div
+                key={`${ag.id}-${idx}`}
+                className="flex flex-col gap-3 rounded-xl border border-border bg-sidebar/30 p-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-foreground">
+                    {ag.name || `Agent ${idx + 1}`}
+                  </span>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    onClick={() => removeAgent(idx)}
+                    aria-label={`Remove ${ag.name}`}
+                  >
+                    <Trash2 className="size-3.5 text-muted-foreground" />
+                  </Button>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
+                  <div className="md:col-span-3">
+                    <label className="mb-1 block text-[10.5px] font-medium text-muted-foreground">
+                      Agent ID
+                    </label>
+                    <Input
+                      value={ag.id}
+                      onChange={(e) => updateAgent(idx, { id: e.target.value })}
+                      className="h-8 bg-card font-mono text-[11px]"
+                      placeholder="sql-agent"
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="mb-1 block text-[10.5px] font-medium text-muted-foreground">
+                      Display Name
+                    </label>
+                    <Input
+                      value={ag.name}
+                      onChange={(e) =>
+                        updateAgent(idx, { name: e.target.value })
+                      }
+                      className="h-8 bg-card text-xs"
+                      placeholder="SQL Analytics Agent"
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="mb-1 block text-[10.5px] font-medium text-muted-foreground">
+                      Dataset Suite (opt)
+                    </label>
+                    <Input
+                      value={ag.datasetName ?? ""}
+                      onChange={(e) =>
+                        updateAgent(idx, {
+                          datasetName: e.target.value.trim() || undefined,
+                        })
+                      }
+                      className="h-8 bg-card font-mono text-[11px]"
+                      placeholder="sql-agent"
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="mb-1 block text-[10.5px] font-medium text-muted-foreground">
+                      Mode Override
+                    </label>
+                    <Select
+                      value={ag.executionMode ?? "inherit"}
+                      onValueChange={(v) =>
+                        updateAgent(idx, {
+                          executionMode:
+                            v === "inherit"
+                              ? undefined
+                              : (v as "adapter" | "openrouter-direct"),
+                        })
+                      }
+                    >
+                      <SelectTrigger className="h-8 bg-card text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="inherit">Inherit repo</SelectItem>
+                          <SelectItem value="adapter">Local adapter</SelectItem>
+                          <SelectItem value="openrouter-direct">
+                            Direct API
+                          </SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="md:col-span-12">
+                    <label className="mb-1 block text-[10.5px] font-medium text-muted-foreground">
+                      Adapter Command Override (optional — defaults to repo
+                      adapter with request.agentId)
+                    </label>
+                    <Input
+                      value={ag.adapterCommand ?? ""}
+                      onChange={(e) =>
+                        updateAgent(idx, {
+                          adapterCommand: e.target.value || undefined,
+                        })
+                      }
+                      className="h-8 bg-card font-mono text-[11px]"
+                      placeholder="npx tsx .evalrace/adapter.ts (leave blank to share repo adapter)"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
         </CardContent>
       </Card>
 

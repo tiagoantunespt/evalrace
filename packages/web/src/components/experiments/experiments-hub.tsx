@@ -2,6 +2,7 @@ import { useMemo, useState } from "react"
 import {
   ArrowLeft,
   ArrowRight,
+  Bot,
   Check,
   ChevronRight,
   Crown,
@@ -13,7 +14,7 @@ import {
   Play,
 } from "lucide-react"
 
-import type { DatasetItem, RaceRun } from "@evalrace/core"
+import type { AgentTarget, DatasetItem, RaceRun } from "@evalrace/core"
 
 import { AnswerDrawer } from "@/components/drawer/answer-drawer"
 import { buildVariantCostProfiles } from "@/components/plans/model-cost-simulator"
@@ -24,7 +25,7 @@ import {
 } from "@/components/race/winner-flow-graph"
 import { Button } from "@/components/ui/button"
 import {
-  FilterBar,
+  FilterChip,
   FilterSearch,
   FilterSegmented,
   Select,
@@ -36,7 +37,15 @@ import {
   UnderlineTabs,
 } from "@/components/ui/controls"
 import { useRaces } from "@/hooks/use-evalrace"
-import { cn, formatMs, formatPct, formatUsd, relativeTime } from "@/lib/utils"
+import {
+  cn,
+  formatMs,
+  formatPct,
+  formatUsd,
+  relativeTime,
+  resolveRunAgentName,
+  runMatchesAgent,
+} from "@/lib/utils"
 
 type StatusFilter = "all" | "completed" | "running" | "adapter" | "direct"
 type SortOption = "newest" | "quality" | "spend"
@@ -61,6 +70,9 @@ export function ExperimentsHub({
   tenantId,
   projectId,
   datasetItems,
+  agents = [],
+  selectedAgentId = "all",
+  onSelectAgentId,
   selectedRunId,
   compareMode = false,
   onSelectRunId,
@@ -74,6 +86,9 @@ export function ExperimentsHub({
   tenantId: string
   projectId: string
   datasetItems: DatasetItem[]
+  agents?: AgentTarget[]
+  selectedAgentId?: string
+  onSelectAgentId?: (id: string) => void
   selectedRunId: string | null
   compareMode?: boolean
   onSelectRunId: (id: string) => void
@@ -85,7 +100,15 @@ export function ExperimentsHub({
   onOpenWizard: () => void
 }) {
   const racesQuery = useRaces()
-  const races = racesQuery.data?.races ?? []
+  const allRaces = racesQuery.data?.races ?? []
+  const races = useMemo(
+    () => allRaces.filter((r) => runMatchesAgent(r, selectedAgentId, agents)),
+    [allRaces, selectedAgentId, agents],
+  )
+  const activeAgent =
+    selectedAgentId !== "all"
+      ? (agents.find((a) => a.id === selectedAgentId) ?? null)
+      : null
 
   // List filter & sort state
   const [search, setSearch] = useState("")
@@ -562,7 +585,7 @@ export function ExperimentsHub({
         </div>
       </div>
 
-      {races.length === 0 ? (
+      {allRaces.length === 0 ? (
         <div className="flex flex-col items-center gap-4 rounded-3xl border border-dashed border-border py-16 text-center">
           <FlaskConical className="size-6 text-muted-foreground/50" />
           <div className="flex flex-col gap-1">
@@ -581,65 +604,122 @@ export function ExperimentsHub({
         </div>
       ) : (
         <div className="flex flex-col gap-4">
-          {/* ElevenLabs Dashboard Filter Bar */}
-          <FilterBar>
-            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
-              <FilterSearch
-                value={search}
-                onChange={setSearch}
-                placeholder="Filter by suite, model, or commit…"
-                className="w-full sm:max-w-xs sm:flex-1"
-              />
+          {/* ElevenLabs Dashboard Filter Bar: Full-Width Search + Single Balanced Control Rail */}
+          <div className="flex flex-col gap-2.5">
+            <FilterSearch
+              size="lg"
+              value={search}
+              onChange={setSearch}
+              placeholder="Search experiments by suite, model, or commit…"
+              rightMeta={`${filteredRaces.length}/${allRaces.length}`}
+            />
 
-              <FilterSegmented
-                value={statusFilter}
-                onChange={setStatusFilter}
-                options={[
-                  { id: "all", label: "All" },
-                  { id: "completed", label: "Completed" },
-                  { id: "running", label: "Running" },
-                  { id: "adapter", label: "Agent" },
-                  { id: "direct", label: "API" },
-                ]}
-              />
-            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <FilterSegmented
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  options={[
+                    { id: "all", label: "All" },
+                    { id: "completed", label: "Completed" },
+                    { id: "running", label: "Running" },
+                    { id: "adapter", label: "Agent" },
+                    { id: "direct", label: "API" },
+                  ]}
+                />
 
-            <div className="flex flex-wrap items-center gap-2">
-              {uniqueDatasets.length > 1 ? (
-                <Select value={datasetFilter} onValueChange={setDatasetFilter}>
-                  <SelectTrigger className="h-8 w-[148px] text-xs">
-                    <SelectValue placeholder="All suites" />
+                {agents.length >= 2 && onSelectAgentId ? (
+                  <FilterChip
+                    label="Agent"
+                    active={selectedAgentId !== "all"}
+                  >
+                    <Select
+                      value={selectedAgentId}
+                      onValueChange={onSelectAgentId}
+                    >
+                      <SelectTrigger className="h-full max-w-[200px] border-0 bg-transparent px-1 text-xs font-medium text-foreground shadow-none hover:bg-transparent focus:ring-0">
+                        <SelectValue placeholder="All agents" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="all">
+                            All ({agents.length})
+                          </SelectItem>
+                          {agents.map((ag) => (
+                            <SelectItem key={ag.id} value={ag.id}>
+                              {ag.name}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </FilterChip>
+                ) : null}
+
+                {uniqueDatasets.length > 1 ? (
+                  <FilterChip
+                    label="Suite"
+                    active={datasetFilter !== "all"}
+                  >
+                    <Select
+                      value={datasetFilter}
+                      onValueChange={setDatasetFilter}
+                    >
+                      <SelectTrigger className="h-full max-w-[160px] border-0 bg-transparent px-1 text-xs font-medium text-foreground shadow-none hover:bg-transparent focus:ring-0">
+                        <SelectValue placeholder="All" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="all">All</SelectItem>
+                          {uniqueDatasets.map((ds) => (
+                            <SelectItem key={ds} value={ds}>
+                              {ds}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </FilterChip>
+                ) : null}
+
+                {search.trim() ||
+                statusFilter !== "all" ||
+                datasetFilter !== "all" ||
+                selectedAgentId !== "all" ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch("")
+                      setStatusFilter("all")
+                      setDatasetFilter("all")
+                      onSelectAgentId?.("all")
+                    }}
+                    className="px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                ) : null}
+              </div>
+
+              <FilterChip label="Sort" active={sortBy !== "newest"}>
+                <Select
+                  value={sortBy}
+                  onValueChange={(v) => setSortBy(v as SortOption)}
+                >
+                  <SelectTrigger className="h-full border-0 bg-transparent px-1 text-xs font-medium text-foreground shadow-none hover:bg-transparent focus:ring-0">
+                    <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
-                      <SelectItem value="all">All suites</SelectItem>
-                      {uniqueDatasets.map((ds) => (
-                        <SelectItem key={ds} value={ds}>
-                          {ds}
-                        </SelectItem>
-                      ))}
+                      <SelectItem value="newest">Newest</SelectItem>
+                      <SelectItem value="quality">Quality</SelectItem>
+                      <SelectItem value="spend">Lowest cost</SelectItem>
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-              ) : null}
-
-              <Select
-                value={sortBy}
-                onValueChange={(v) => setSortBy(v as SortOption)}
-              >
-                <SelectTrigger className="h-8 w-[140px] text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="newest">Sort: Newest</SelectItem>
-                    <SelectItem value="quality">Sort: Quality</SelectItem>
-                    <SelectItem value="spend">Sort: Lowest cost</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
+              </FilterChip>
             </div>
-          </FilterBar>
+          </div>
 
           {/* Selection Action Strip when comparing 2 runs */}
           {compareSelection.length > 0 ? (
@@ -673,21 +753,34 @@ export function ExperimentsHub({
           {/* Clean Vercel-Style Experiments Table */}
           <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgba(15,15,20,0.02)]">
             {filteredRaces.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 py-12 text-center">
+              <div className="flex flex-col items-center gap-3 py-12 text-center">
                 <p className="text-[13px] font-medium text-foreground">
-                  No experiments match your filter
+                  {activeAgent && races.length === 0
+                    ? `No experiments yet for ${activeAgent.name}`
+                    : "No experiments match your filter"}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearch("")
-                    setStatusFilter("all")
-                    setDatasetFilter("all")
-                  }}
-                  className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-                >
-                  Reset filters
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-3 text-xs">
+                  {activeAgent && races.length === 0 ? (
+                    <Button size="sm" onClick={onOpenWizard}>
+                      <Play data-icon="inline-start" />
+                      New Experiment
+                    </Button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch("")
+                      setStatusFilter("all")
+                      setDatasetFilter("all")
+                      onSelectAgentId?.("all")
+                    }}
+                    className="font-medium text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+                  >
+                    {activeAgent && races.length === 0
+                      ? "Show all agents"
+                      : "Reset filters"}
+                  </button>
+                </div>
               </div>
             ) : (
               <>
@@ -867,6 +960,13 @@ export function ExperimentsHub({
                                 <span className="text-[13px] font-medium text-foreground">
                                   {run.datasetName}
                                 </span>
+                                {agents.length >= 2 &&
+                                resolveRunAgentName(run, agents) ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                                    <Bot className="size-3" />
+                                    {resolveRunAgentName(run, agents)}
+                                  </span>
+                                ) : null}
                                 <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium capitalize text-muted-foreground">
                                   {run.stage}
                                 </span>

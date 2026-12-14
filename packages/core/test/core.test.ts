@@ -45,6 +45,7 @@ import {
   renderRaceHtmlSnapshot,
   renderRaceMarkdown,
   resolveBenchmarkDomain,
+  resolveWorkspaceAgents,
   sanitizeDatasetSlug,
   sanitizeSlug,
   saveDatasetItems,
@@ -1429,6 +1430,108 @@ test("Security: secrets stay isolated from config.json, slugs block path travers
     const csv = renderRaceCsv(fakeRun)
     assert.ok(csv.includes("'=HYPERLINK"))
     assert.ok(csv.includes("'+CMD"))
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true })
+  }
+})
+
+test("Multi-agent workspace resolves explicit agents, synthesizes from 2+ inventory features, and stays empty for single-agent repos", () => {
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "evalrace-agents-"))
+  try {
+    const baseCfg = loadWorkspaceConfig(tmpRepo)
+    // Single-agent repo with no config.agents and <2 features returns []
+    assert.deepEqual(resolveWorkspaceAgents(baseCfg, null), [])
+    assert.deepEqual(
+      resolveWorkspaceAgents(baseCfg, {
+        version: 1,
+        summary: "Single agent",
+        confirmedAt: null,
+        aiFeatures: [
+          {
+            id: "main",
+            name: "Main Agent",
+            description: "Only agent",
+            tools: [],
+            priority: "critical",
+            confirmed: true,
+          },
+        ],
+        currentModels: [],
+        criticalUserOperations: [],
+        improvementOpportunities: [],
+      }),
+      [],
+    )
+
+    // Repo with 2+ discovered AI features synthesizes multi-agent targets automatically
+    const synthesized = resolveWorkspaceAgents(baseCfg, {
+      version: 1,
+      summary: "Two agents",
+      confirmedAt: null,
+      aiFeatures: [
+        {
+          id: "sql-agent",
+          name: "SQL Analytics Agent",
+          description: "Queries warehouse",
+          entrypoint: "src/agents/sql.ts",
+          tools: ["run_sql"],
+          priority: "critical",
+          confirmed: true,
+        },
+        {
+          id: "triage-agent",
+          name: "Support Triage Agent",
+          description: "Routes incoming tickets",
+          entrypoint: "src/agents/triage.ts",
+          tools: ["classify"],
+          priority: "high",
+          confirmed: true,
+        },
+      ],
+      currentModels: [],
+      criticalUserOperations: [],
+      improvementOpportunities: [],
+    })
+    assert.equal(synthesized.length, 2)
+    assert.equal(synthesized[0]?.id, "sql-agent")
+    assert.equal(synthesized[1]?.id, "triage-agent")
+
+    // Explicit config.agents persists via HITL plan approval and takes precedence
+    const proposal = createProposal(tmpRepo, {
+      source: "test",
+      kind: "plan",
+      title: "Multi-agent plan",
+      summary: "Configure two agents",
+      targetFiles: [".evalrace/config.json"],
+      payload: {
+        objective: "Compare models across SQL and Triage agents",
+        onboarding: { projectName: "MultiAgentApp", executionMode: "adapter" },
+        activeAgentId: "sql-agent",
+        agents: [
+          {
+            id: "sql-agent",
+            name: "SQL Agent",
+            description: "SQL analytics",
+            adapterCommand: "npx tsx .evalrace/sql-adapter.ts",
+            datasetName: "sql-suite",
+          },
+          {
+            id: "triage-agent",
+            name: "Triage Agent",
+            description: "Support routing",
+            adapterCommand: "npx tsx .evalrace/triage-adapter.ts",
+            datasetName: "triage-suite",
+          },
+        ],
+      },
+      markdownPreview: "# Plan",
+    })
+    approveProposal(tmpRepo, proposal.id)
+    const reloaded = loadWorkspaceConfig(tmpRepo)
+    assert.equal(reloaded.activeAgentId, "sql-agent")
+    assert.equal(reloaded.agents.length, 2)
+    assert.equal(reloaded.agents[0]?.datasetName, "sql-suite")
+    assert.equal(resolveWorkspaceAgents(reloaded, null).length, 2)
   } finally {
     fs.rmSync(tmpRepo, { recursive: true, force: true })
   }

@@ -31,3 +31,31 @@ export function relativeTime(iso: string | null | undefined): string {
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`
   return new Date(iso).toLocaleDateString()
 }
+
+export function runMatchesAgent(
+  run: { agentId?: string | null; datasetName: string },
+  agentId: string | null | undefined,
+  agents: ReadonlyArray<{ id: string; datasetName?: string }>,
+): boolean {
+  if (!agentId || agentId === "all") return true
+  if (run.agentId) return run.agentId === agentId
+  const agent = agents.find((a) => a.id === agentId)
+  if (agent?.datasetName) {
+    return run.datasetName === agent.datasetName
+  }
+  return false
+}
+
+export function resolveRunAgentName(
+  run: { agentId?: string | null; agentName?: string | null; datasetName: string },
+  agents: ReadonlyArray<{ id: string; name: string; datasetName?: string }>,
+): string | null {
+  if (run.agentName) return run.agentName
+  if (run.agentId) {
+    return agents.find((a) => a.id === run.agentId)?.name ?? run.agentId
+  }
+  const byDataset = agents.find(
+    (a) => a.datasetName && a.datasetName === run.datasetName,
+  )
+  return byDataset?.name ?? null
+}

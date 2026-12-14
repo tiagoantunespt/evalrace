@@ -1,7 +1,23 @@
-import { useEffect, useState } from "react"
-import { BookOpen, CheckCheck, FileText, Plus, Save, ShieldCheck, Trash2 } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
+import {
+  ArrowUpRight,
+  Award,
+  BookOpen,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  ChevronRight,
+  Eye,
+  FileText,
+  FlaskConical,
+  Plus,
+  Save,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react"
 import { toast } from "sonner"
 
+import type { AgentTarget, RaceItemResult, RaceRun } from "@evalrace/core"
 import {
   SCENARIO_TYPES,
   SUITE_KINDS,
@@ -11,16 +27,9 @@ import {
   type SuiteKind,
 } from "@evalrace/core/types"
 
-import { Badge } from "@/components/ui/badge"
+import { AnswerDrawer } from "@/components/drawer/answer-drawer"
 import { Button } from "@/components/ui/button"
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-} from "@/components/ui/card"
-import {
-  FilterBar,
   FilterChip,
   FilterSearch,
   FilterSegmented,
@@ -58,20 +67,302 @@ import {
   useOptimisticPatchConfig,
   useOptimisticPatchDatasetItem,
   useOptimisticPutDataset,
+  useRaces,
   useSaveGlobalRubric,
   useSaveItemMarkdown,
 } from "@/hooks/use-evalrace"
+import { cn, formatMs, formatPct, formatUsd, runMatchesAgent } from "@/lib/utils"
+
+type SortMode = "default" | "hardest" | "highest-quality" | "most-passes"
+
+type ModelQuestionPerf = {
+  variantId: string
+  variantName: string
+  modelId: string
+  totalCount: number
+  passCount: number
+  passRate: number
+  passed: boolean
+  avgQuality: number | null
+  avgLatencyMs: number | null
+  avgCostUsd: number | null
+  hasError: boolean
+  latestRunId: string
+}
+
+type QuestionPerformance = {
+  runsTested: number
+  latestRunId: string | null
+  models: ModelQuestionPerf[]
+  passingCount: number
+  totalModels: number
+  bestPassing: ModelQuestionPerf | null
+  highestQuality: ModelQuestionPerf | null
+  avgPassRate: number | null
+  avgQuality: number | null
+}
+
+function shortModelName(name: string): string {
+  return name
+    .replace(/\s*\(Local[^)]*\)/gi, "")
+    .replace(/\s*\([^)]*GB[^)]*\)/gi, "")
+    .trim()
+}
+
+function formatRunLabel(run: RaceRun): string {
+  const date = new Date(run.createdAt)
+  const stamp = Number.isFinite(date.getTime())
+    ? date.toLocaleDateString([], { month: "short", day: "numeric" })
+    : ""
+  return `${run.stage} · ${run.variants.length}m${stamp ? ` · ${stamp}` : ""}`
+}
+
+function computeQuestionPerfMap(
+  items: DatasetItem[],
+  runs: RaceRun[],
+  scopeRunId: string,
+): {
+  byItemId: Map<string, QuestionPerformance>
+  matrixModels: Array<{
+    variantId: string
+    variantName: string
+    modelId: string
+    overallPassRate: number
+    overallQuality: number
+  }>
+} {
+  const activeRuns =
+    scopeRunId === "all"
+      ? runs
+      : runs.filter((r) => r.id === scopeRunId)
+
+  const byItemId = new Map<string, QuestionPerformance>()
+  const globalModelStats = new Map<
+    string,
+    {
+      variantId: string
+      variantName: string
+      modelId: string
+      passCount: number
+      totalCount: number
+      qualitySum: number
+      qualityCount: number
+    }
+  >()
+
+  // Collect all variants appearing in activeRuns (preserving order of newest run)
+  for (const run of activeRuns) {
+    for (const v of run.variants) {
+      if (!globalModelStats.has(v.id)) {
+        globalModelStats.set(v.id, {
+          variantId: v.id,
+          variantName: v.name,
+          modelId: v.modelId,
+          passCount: 0,
+          totalCount: 0,
+          qualitySum: 0,
+          qualityCount: 0,
+        })
+      }
+    }
+  }
+
+  for (const item of items) {
+    const matchingRunIds = new Set<string>()
+    let latestRunId: string | null = null
+
+    // Track per-variant results across activeRuns for this question
+    const perVariant = new Map<
+      string,
+      {
+        variantId: string
+        variantName: string
+        modelId: string
+        results: Array<{ res: RaceItemResult; runId: string }>
+      }
+    >()
+
+    // Also count how many total runs (across all dataset runs) tested this item
+    for (const run of runs) {
+      if (run.results.some((r) => r.itemId === item.id && r.status !== "queued")) {
+        matchingRunIds.add(run.id)
+        if (!latestRunId) latestRunId = run.id
+      }
+    }
+
+    for (const run of activeRuns) {
+      const variantById = new Map(run.variants.map((v) => [v.id, v]))
+      for (const res of run.results) {
+        if (res.itemId !== item.id) continue
+        if (res.status === "queued" || res.status === "running") continue
+        const variant = variantById.get(res.variantId)
+        const existing = perVariant.get(res.variantId) ?? {
+          variantId: res.variantId,
+          variantName: variant?.name ?? res.variantId,
+          modelId: variant?.modelId ?? res.modelId,
+          results: [],
+        }
+        existing.results.push({ res, runId: run.id })
+        perVariant.set(res.variantId, existing)
+      }
+    }
+
+    const models: ModelQuestionPerf[] = []
+    for (const entry of perVariant.values()) {
+      const totalCount = entry.results.length
+      let passCount = 0
+      let qualitySum = 0
+      let qualityCount = 0
+      let latencySum = 0
+      let latencyCount = 0
+      let costSum = 0
+      let costCount = 0
+      let hasError = false
+
+      for (const { res } of entry.results) {
+        const isPassed = Boolean(res.grade?.passed)
+        if (isPassed) passCount += 1
+        if (typeof res.grade?.qualityScore === "number") {
+          qualitySum += res.grade.qualityScore
+          qualityCount += 1
+        }
+        if (typeof res.latencyMs === "number" && res.latencyMs > 0) {
+          latencySum += res.latencyMs
+          latencyCount += 1
+        }
+        if (typeof res.costUsd === "number") {
+          costSum += res.costUsd
+          costCount += 1
+        }
+        if (res.status === "error" || res.status === "timeout") {
+          hasError = true
+        }
+      }
+
+      const passRate = totalCount > 0 ? passCount / totalCount : 0
+      const avgQuality = qualityCount > 0 ? qualitySum / qualityCount : null
+      const avgLatencyMs = latencyCount > 0 ? latencySum / latencyCount : null
+      const avgCostUsd = costCount > 0 ? costSum / costCount : null
+      const passed = totalCount > 0 && passRate >= 0.5 && passCount > 0
+
+      models.push({
+        variantId: entry.variantId,
+        variantName: entry.variantName,
+        modelId: entry.modelId,
+        totalCount,
+        passCount,
+        passRate,
+        passed,
+        avgQuality,
+        avgLatencyMs,
+        avgCostUsd,
+        hasError,
+        latestRunId: entry.results[0]?.runId ?? activeRuns[0]?.id ?? "",
+      })
+
+      const g = globalModelStats.get(entry.variantId)
+      if (g) {
+        g.passCount += passCount
+        g.totalCount += totalCount
+        g.qualitySum += qualitySum
+        g.qualityCount += qualityCount
+      }
+    }
+
+    // Sort: passing models first, then highest quality, then highest passRate, then lowest latency
+    models.sort((a, b) => {
+      if (a.passed !== b.passed) return a.passed ? -1 : 1
+      if (a.passRate !== b.passRate) return b.passRate - a.passRate
+      const qa = a.avgQuality ?? -1
+      const qb = b.avgQuality ?? -1
+      if (qa !== qb) return qb - qa
+      const la = a.avgLatencyMs ?? Number.MAX_SAFE_INTEGER
+      const lb = b.avgLatencyMs ?? Number.MAX_SAFE_INTEGER
+      return la - lb
+    })
+
+    const passingModels = models.filter((m) => m.passed)
+    const bestPassing = passingModels[0] ?? null
+    const highestQuality =
+      [...models].sort(
+        (a, b) => (b.avgQuality ?? -1) - (a.avgQuality ?? -1),
+      )[0] ?? null
+
+    const avgPassRate =
+      models.length > 0
+        ? models.reduce((acc, m) => acc + m.passRate, 0) / models.length
+        : null
+    const scored = models.filter((m) => m.avgQuality !== null)
+    const avgQuality =
+      scored.length > 0
+        ? scored.reduce((acc, m) => acc + (m.avgQuality ?? 0), 0) /
+          scored.length
+        : null
+
+    byItemId.set(item.id, {
+      runsTested: matchingRunIds.size,
+      latestRunId:
+        scopeRunId !== "all" ? scopeRunId : latestRunId,
+      models,
+      passingCount: passingModels.length,
+      totalModels: models.length,
+      bestPassing,
+      highestQuality,
+      avgPassRate,
+      avgQuality,
+    })
+  }
+
+  const matrixModels = [...globalModelStats.values()]
+    .filter((g) => g.totalCount > 0)
+    .map((g) => ({
+      variantId: g.variantId,
+      variantName: g.variantName,
+      modelId: g.modelId,
+      overallPassRate: g.totalCount > 0 ? g.passCount / g.totalCount : 0,
+      overallQuality: g.qualityCount > 0 ? g.qualitySum / g.qualityCount : 0,
+    }))
+    .sort((a, b) => {
+      if (b.overallPassRate !== a.overallPassRate) {
+        return b.overallPassRate - a.overallPassRate
+      }
+      return b.overallQuality - a.overallQuality
+    })
+
+  return { byItemId, matrixModels }
+}
 
 export function DatasetStudio({
   datasetName,
   items,
+  agents = [],
+  selectedAgentId = "all",
+  onOpenRun,
 }: {
   datasetName: string
   items: DatasetItem[]
+  agents?: AgentTarget[]
+  selectedAgentId?: string
+  onOpenRun?: (runId: string) => void
 }) {
-  const [statusFilter, setStatusFilter] = useState<"all" | "proposed" | "validated">("all")
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "proposed" | "validated"
+  >("all")
   const [filter, setFilter] = useState<string>("all")
+  const [sortMode, setSortMode] = useState<SortMode>("default")
   const [search, setSearch] = useState("")
+  const [selectedRunScope, setSelectedRunScope] = useState<string>("latest")
+  const [matrixOpen, setMatrixOpen] = useState(true)
+  const [expandedCriteria, setExpandedCriteria] = useState<
+    Record<string, boolean>
+  >({})
+
+  // Answer inspector drawer state
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerRaceId, setDrawerRaceId] = useState<string | null>(null)
+  const [drawerItemId, setDrawerItemId] = useState<string | null>(null)
+  const [drawerVariantId, setDrawerVariantId] = useState<string | null>(null)
+
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingMdItemId, setEditingMdItemId] = useState<string | null>(null)
   const [mdDraft, setMdDraft] = useState("")
@@ -94,6 +385,7 @@ export function DatasetStudio({
   const [newMaxLatencyMs, setNewMaxLatencyMs] = useState("")
   const [newIsJson, setNewIsJson] = useState(false)
 
+  const racesQuery = useRaces()
   const patchItem = useOptimisticPatchDatasetItem(datasetName)
   const putDataset = useOptimisticPutDataset(datasetName)
   const patchConfig = useOptimisticPatchConfig()
@@ -115,6 +407,56 @@ export function DatasetStudio({
     }
   }, [rubricQuery.data?.markdown, rubricOpen])
 
+  // Runs relevant to this dataset (and active agent when scoped)
+  const datasetRuns = useMemo(() => {
+    const allRaces = racesQuery.data?.races ?? []
+    const idSet = new Set(items.map((i) => i.id))
+    return allRaces.filter(
+      (r) =>
+        runMatchesAgent(r, selectedAgentId, agents) &&
+        (r.datasetName === datasetName ||
+          r.results.some((res) => idSet.has(res.itemId))),
+    )
+  }, [racesQuery.data?.races, datasetName, items, selectedAgentId, agents])
+
+  const resolvedRunScopeId = useMemo(() => {
+    if (datasetRuns.length === 0) return "all"
+    if (selectedRunScope === "latest") return datasetRuns[0]!.id
+    if (selectedRunScope === "all") return "all"
+    return datasetRuns.some((r) => r.id === selectedRunScope)
+      ? selectedRunScope
+      : datasetRuns[0]!.id
+  }, [datasetRuns, selectedRunScope])
+
+  const selectedSingleRun: RaceRun | null = useMemo(() => {
+    if (resolvedRunScopeId === "all") return null
+    return datasetRuns.find((r) => r.id === resolvedRunScopeId) ?? null
+  }, [datasetRuns, resolvedRunScopeId])
+
+  const drawerRace: RaceRun | null = useMemo(() => {
+    if (drawerRaceId) {
+      const exact = datasetRuns.find((r) => r.id === drawerRaceId)
+      if (exact) return exact
+    }
+    return selectedSingleRun ?? datasetRuns[0] ?? null
+  }, [datasetRuns, drawerRaceId, selectedSingleRun])
+
+  const { byItemId: perfByItemId, matrixModels } = useMemo(
+    () => computeQuestionPerfMap(items, datasetRuns, resolvedRunScopeId),
+    [items, datasetRuns, resolvedRunScopeId],
+  )
+
+  const openQuestionInspector = (
+    itemId: string,
+    variantId: string | null = null,
+    runId: string | null = null,
+  ) => {
+    setDrawerRaceId(runId ?? selectedSingleRun?.id ?? datasetRuns[0]?.id ?? null)
+    setDrawerItemId(itemId)
+    setDrawerVariantId(variantId)
+    setDrawerOpen(true)
+  }
+
   const validatedItems = items.filter(
     (i) => getItemValidationStatus(i) === "validated",
   )
@@ -122,21 +464,53 @@ export function DatasetStudio({
     (i) => getItemValidationStatus(i) === "proposed",
   )
 
-  const filtered = items.filter((i) => {
-    const st = getItemValidationStatus(i)
-    if (statusFilter === "proposed" && st !== "proposed") return false
-    if (statusFilter === "validated" && st !== "validated") return false
-    if (filter !== "all" && i.scenarioType !== filter) return false
-    if (search.trim()) {
-      const q = search.trim().toLowerCase()
-      const hay = `${i.id} ${i.prompt} ${i.scenarioType} ${i.area}`.toLowerCase()
-      if (!hay.includes(q)) return false
-    }
-    return true
-  })
+  const filtered = useMemo(() => {
+    const base = items.filter((i) => {
+      const st = getItemValidationStatus(i)
+      if (statusFilter === "proposed" && st !== "proposed") return false
+      if (statusFilter === "validated" && st !== "validated") return false
+      if (filter !== "all" && i.scenarioType !== filter) return false
+      if (search.trim()) {
+        const q = search.trim().toLowerCase()
+        const hay =
+          `${i.id} ${i.prompt} ${i.scenarioType} ${i.area}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+
+    if (sortMode === "default") return base
+
+    return [...base].sort((a, b) => {
+      const pa = perfByItemId.get(a.id)
+      const pb = perfByItemId.get(b.id)
+      if (sortMode === "hardest") {
+        const ra = pa?.avgPassRate ?? 2
+        const rb = pb?.avgPassRate ?? 2
+        if (ra !== rb) return ra - rb
+        return (pa?.avgQuality ?? 2) - (pb?.avgQuality ?? 2)
+      }
+      if (sortMode === "highest-quality") {
+        const qa = pa?.bestPassing?.avgQuality ?? pa?.highestQuality?.avgQuality ?? -1
+        const qb = pb?.bestPassing?.avgQuality ?? pb?.highestQuality?.avgQuality ?? -1
+        return qb - qa
+      }
+      if (sortMode === "most-passes") {
+        return (pb?.passingCount ?? -1) - (pa?.passingCount ?? -1)
+      }
+      return 0
+    })
+  }, [items, statusFilter, filter, search, sortMode, perfByItemId])
 
   const approvedCount = validatedItems.length
   const qualifyingCount = items.filter((i) => i.qualifying).length
+
+  const toggleCriteria = (id: string, defaultOpen: boolean) => {
+    setExpandedCriteria((prev) => ({
+      ...prev,
+      [id]: !(prev[id] ?? defaultOpen),
+    }))
+  }
 
   const handleApproveAll = () => {
     putDataset.mutate(
@@ -149,7 +523,9 @@ export function DatasetStudio({
       })),
     )
     patchConfig.mutate({ onboarding: { datasetReviewed: true } as never })
-    toast.success(`Validated all ${items.length} questions into stable regression suite`)
+    toast.success(
+      `Validated all ${items.length} questions into stable regression suite`,
+    )
   }
 
   const handleDelete = (itemId: string) => {
@@ -228,24 +604,30 @@ export function DatasetStudio({
     toast.success(`Added prompt "${id}"`)
   }
 
+  const hasRunTelemetry = datasetRuns.length > 0 && matrixModels.length > 0
+
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 sm:gap-7 sm:px-10 sm:py-10 studio-enter">
+      {/* Calm Editorial Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="font-display text-2xl font-semibold tracking-tight text-foreground">
               Questions · {datasetName}
             </h2>
             <span className="font-mono text-xs text-muted-foreground tabular-nums">
-              {approvedCount}/{items.length} validated · {qualifyingCount} qualifying
+              {approvedCount}/{items.length} validated · {qualifyingCount} pilot
+              {datasetRuns.length > 0
+                ? ` · ${datasetRuns.length} run${datasetRuns.length === 1 ? "" : "s"}`
+                : ""}
             </span>
           </div>
           <p className="max-w-xl text-[13.5px] text-muted-foreground">
             Git-native Markdown test cases in{" "}
             <code className="font-mono text-xs text-foreground">
               .evalrace/prompts/{datasetName}/*.md
-            </code>
-            . Edits hot-reload automatically.
+            </code>{" "}
+            with live per-question model quality across runs.
           </p>
         </div>
 
@@ -258,10 +640,12 @@ export function DatasetStudio({
             <BookOpen data-icon="inline-start" />
             rubric.md
           </Button>
-          <Button variant="outline" size="sm" onClick={handleApproveAll}>
-            <CheckCheck data-icon="inline-start" />
-            Approve All
-          </Button>
+          {proposedItems.length > 0 ? (
+            <Button variant="outline" size="sm" onClick={handleApproveAll}>
+              <CheckCheck data-icon="inline-start" />
+              Validate All
+            </Button>
+          ) : null}
           <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
             <DialogTrigger asChild>
               <Button size="sm">
@@ -273,7 +657,8 @@ export function DatasetStudio({
               <DialogHeader>
                 <DialogTitle>Add Eval Prompt</DialogTitle>
                 <DialogDescription>
-                  Create a grounded test scenario with deterministic checks and a binary rubric.
+                  Create a grounded test scenario with deterministic checks and
+                  a binary rubric.
                 </DialogDescription>
               </DialogHeader>
               <FieldGroup>
@@ -348,7 +733,9 @@ export function DatasetStudio({
                 </Field>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Field>
-                    <FieldLabel htmlFor="item-must">Must Include (comma-separated)</FieldLabel>
+                    <FieldLabel htmlFor="item-must">
+                      Must Include (comma-separated)
+                    </FieldLabel>
                     <Input
                       id="item-must"
                       value={newMustInclude}
@@ -357,7 +744,9 @@ export function DatasetStudio({
                     />
                   </Field>
                   <Field>
-                    <FieldLabel htmlFor="item-trap">Hard Trap / Must Not Include</FieldLabel>
+                    <FieldLabel htmlFor="item-trap">
+                      Hard Trap / Must Not Include
+                    </FieldLabel>
                     <Input
                       id="item-trap"
                       value={newMustNot}
@@ -367,7 +756,9 @@ export function DatasetStudio({
                   </Field>
                 </div>
                 <Field>
-                  <FieldLabel htmlFor="item-rubric">Critical Binary Rubric Criterion</FieldLabel>
+                  <FieldLabel htmlFor="item-rubric">
+                    Critical Binary Rubric Criterion
+                  </FieldLabel>
                   <Input
                     id="item-rubric"
                     value={newRubric}
@@ -376,7 +767,7 @@ export function DatasetStudio({
                   />
                 </Field>
 
-                {/* Progressive Disclosure: Advanced Promptfoo/Langfuse Assertions */}
+                {/* Progressive Disclosure: Advanced Assertions */}
                 <div className="rounded-xl border border-border bg-sidebar/40 p-3">
                   <button
                     type="button"
@@ -384,7 +775,8 @@ export function DatasetStudio({
                     className="flex w-full items-center justify-between text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer"
                   >
                     <span>
-                      Advanced assertions (regex, expected/forbidden tools, step &amp; latency caps, JSON)
+                      Advanced assertions (regex, expected/forbidden tools, step
+                      &amp; latency caps, JSON)
                     </span>
                     <span className="font-mono text-[10px]">
                       {showAdvAssertions ? "Hide" : "Configure"}
@@ -394,21 +786,29 @@ export function DatasetStudio({
                     <div className="mt-3 flex flex-col gap-2.5">
                       <div className="grid grid-cols-2 gap-2.5">
                         <Field>
-                          <FieldLabel htmlFor="item-exp-tools">Expected Tools</FieldLabel>
+                          <FieldLabel htmlFor="item-exp-tools">
+                            Expected Tools
+                          </FieldLabel>
                           <Input
                             id="item-exp-tools"
                             value={newExpectedTools}
-                            onChange={(e) => setNewExpectedTools(e.target.value)}
+                            onChange={(e) =>
+                              setNewExpectedTools(e.target.value)
+                            }
                             placeholder="getLegalArticle, searchJurisprudence"
                             className="font-mono text-xs"
                           />
                         </Field>
                         <Field>
-                          <FieldLabel htmlFor="item-forb-tools">Forbidden Tools (Negative Routing)</FieldLabel>
+                          <FieldLabel htmlFor="item-forb-tools">
+                            Forbidden Tools (Negative Routing)
+                          </FieldLabel>
                           <Input
                             id="item-forb-tools"
                             value={newForbiddenTools}
-                            onChange={(e) => setNewForbiddenTools(e.target.value)}
+                            onChange={(e) =>
+                              setNewForbiddenTools(e.target.value)
+                            }
                             placeholder="deleteDocument, sendEmail"
                             className="font-mono text-xs"
                           />
@@ -416,7 +816,9 @@ export function DatasetStudio({
                       </div>
                       <div className="grid grid-cols-3 gap-2.5">
                         <Field>
-                          <FieldLabel htmlFor="item-regex">Must Match Regex</FieldLabel>
+                          <FieldLabel htmlFor="item-regex">
+                            Must Match Regex
+                          </FieldLabel>
                           <Input
                             id="item-regex"
                             value={newRegex}
@@ -426,7 +828,9 @@ export function DatasetStudio({
                           />
                         </Field>
                         <Field>
-                          <FieldLabel htmlFor="item-max-steps">Max Agent Steps</FieldLabel>
+                          <FieldLabel htmlFor="item-max-steps">
+                            Max Agent Steps
+                          </FieldLabel>
                           <Input
                             id="item-max-steps"
                             value={newMaxSteps}
@@ -436,11 +840,15 @@ export function DatasetStudio({
                           />
                         </Field>
                         <Field>
-                          <FieldLabel htmlFor="item-max-lat">Max Latency (ms)</FieldLabel>
+                          <FieldLabel htmlFor="item-max-lat">
+                            Max Latency (ms)
+                          </FieldLabel>
                           <Input
                             id="item-max-lat"
                             value={newMaxLatencyMs}
-                            onChange={(e) => setNewMaxLatencyMs(e.target.value)}
+                            onChange={(e) =>
+                              setNewMaxLatencyMs(e.target.value)
+                            }
                             placeholder="e.g. 15000"
                             className="font-mono text-xs"
                           />
@@ -458,7 +866,10 @@ export function DatasetStudio({
                 </div>
 
                 <div className="flex justify-end gap-2 pt-2">
-                  <Button variant="outline" onClick={() => setDialogOpen(false)}>
+                  <Button
+                    variant="outline"
+                    onClick={() => setDialogOpen(false)}
+                  >
                     Cancel
                   </Button>
                   <Button onClick={handleAdd}>Save Prompt</Button>
@@ -469,58 +880,327 @@ export function DatasetStudio({
         </div>
       </div>
 
-      {/* Unified ElevenLabs Dashboard Filter Bar */}
-      <FilterBar>
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
-          <FilterSearch
-            value={search}
-            onChange={setSearch}
-            placeholder="Filter prompts by ID, text, or area…"
-            className="w-full sm:max-w-xs sm:flex-1"
-          />
+      {/* ElevenLabs Dashboard Filter Bar: Full-Width Search + Single Balanced Control Rail */}
+      <div className="flex flex-col gap-2.5">
+        <FilterSearch
+          size="lg"
+          value={search}
+          onChange={setSearch}
+          placeholder="Search questions by ID, prompt, or area…"
+          rightMeta={`${filtered.length}/${items.length}`}
+        />
 
-          <FilterSegmented
-            value={statusFilter}
-            onChange={setStatusFilter}
-            options={[
-              { id: "all", label: "All", count: items.length },
-              {
-                id: "proposed",
-                label: "Proposed",
-                count: proposedItems.length,
-                dotClassName: "bg-warning",
-              },
-              {
-                id: "validated",
-                label: "Validated",
-                count: validatedItems.length,
-                dotClassName: "bg-frontier",
-              },
-            ]}
-          />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterSegmented
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { id: "all", label: "All", count: items.length },
+                {
+                  id: "proposed",
+                  label: "Proposed",
+                  count: proposedItems.length,
+                  dotClassName: "bg-warning",
+                },
+                {
+                  id: "validated",
+                  label: "Validated",
+                  count: validatedItems.length,
+                  dotClassName: "bg-frontier",
+                },
+              ]}
+            />
+
+            {datasetRuns.length > 0 ? (
+              <FilterChip
+                label="Run"
+                active={selectedRunScope !== "latest"}
+              >
+                <Select
+                  value={selectedRunScope}
+                  onValueChange={setSelectedRunScope}
+                >
+                  <SelectTrigger className="h-full max-w-[220px] border-0 bg-transparent px-1 font-mono text-[11.5px] font-medium text-foreground shadow-none hover:bg-transparent focus:ring-0">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="latest">
+                        Latest ({formatRunLabel(datasetRuns[0]!)})
+                      </SelectItem>
+                      {datasetRuns.length > 1 ? (
+                        <SelectItem value="all">
+                          All {datasetRuns.length} runs (avg)
+                        </SelectItem>
+                      ) : null}
+                      {datasetRuns.slice(1).map((r) => (
+                        <SelectItem key={r.id} value={r.id}>
+                          {formatRunLabel(r)}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </FilterChip>
+            ) : null}
+
+            <FilterChip label="Scenario" active={filter !== "all"}>
+              <Select value={filter} onValueChange={setFilter}>
+                <SelectTrigger className="h-full border-0 bg-transparent px-1 text-xs font-medium text-foreground shadow-none hover:bg-transparent focus:ring-0">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="all">All</SelectItem>
+                    {SCENARIO_TYPES.filter((st) =>
+                      items.some((i) => i.scenarioType === st),
+                    ).map((st) => (
+                      <SelectItem key={st} value={st} className="capitalize">
+                        {st}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </FilterChip>
+
+            {search.trim() ||
+            statusFilter !== "all" ||
+            filter !== "all" ||
+            sortMode !== "default" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch("")
+                  setStatusFilter("all")
+                  setFilter("all")
+                  setSortMode("default")
+                }}
+                className="px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+              >
+                Reset
+              </button>
+            ) : null}
+          </div>
+
+          {hasRunTelemetry ? (
+            <FilterChip label="Sort" active={sortMode !== "default"}>
+              <Select
+                value={sortMode}
+                onValueChange={(v) => setSortMode(v as SortMode)}
+              >
+                <SelectTrigger className="h-full border-0 bg-transparent px-1 text-xs font-medium text-foreground shadow-none hover:bg-transparent focus:ring-0">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="default">Default</SelectItem>
+                    <SelectItem value="hardest">Hardest first</SelectItem>
+                    <SelectItem value="highest-quality">Top quality</SelectItem>
+                    <SelectItem value="most-passes">Most passes</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </FilterChip>
+          ) : null}
         </div>
+      </div>
 
-        <FilterChip label="Scenario">
-          <Select value={filter} onValueChange={setFilter}>
-            <SelectTrigger className="h-full w-[124px] border-0 bg-transparent px-1 text-xs shadow-none hover:bg-transparent focus:ring-0">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value="all">All scenarios</SelectItem>
-                {SCENARIO_TYPES.filter((st) =>
-                  items.some((i) => i.scenarioType === st),
-                ).map((st) => (
-                  <SelectItem key={st} value={st} className="capitalize">
-                    {st}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </FilterChip>
-      </FilterBar>
+      {/* High-Signal Question × Model Quality Heatmap Matrix */}
+      {hasRunTelemetry && filtered.length > 0 ? (
+        <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgba(15,15,20,0.02)]">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/80 px-5 py-3.5">
+            <button
+              type="button"
+              onClick={() => setMatrixOpen((v) => !v)}
+              className="flex items-center gap-2 text-left cursor-pointer"
+            >
+              {matrixOpen ? (
+                <ChevronDown className="size-3.5 text-muted-foreground" />
+              ) : (
+                <ChevronRight className="size-3.5 text-muted-foreground" />
+              )}
+              <span className="font-display text-[13.5px] font-semibold tracking-tight text-foreground">
+                Pass &amp; Quality by Question
+              </span>
+              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                {filtered.length} questions · {matrixModels.length} models
+              </span>
+            </button>
 
+            <div className="flex flex-wrap items-center gap-4 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-2 rounded-full bg-frontier" />
+                Best pass
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-2 rounded-full bg-frontier/40" />
+                Pass
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-2 rounded-full bg-destructive/55" />
+                Fail
+              </span>
+              {selectedSingleRun && onOpenRun ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenRun(selectedSingleRun.id)}
+                  className="inline-flex items-center gap-1 font-medium text-foreground transition-opacity hover:opacity-75 cursor-pointer"
+                >
+                  Open run
+                  <ArrowUpRight className="size-3" />
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {matrixOpen ? (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border/70 bg-sidebar/40 text-[11px] font-medium text-muted-foreground">
+                    <th className="sticky left-0 z-10 min-w-[200px] bg-sidebar/95 px-5 py-2.5 backdrop-blur-sm">
+                      Question
+                    </th>
+                    {matrixModels.map((m) => (
+                      <th
+                        key={m.variantId}
+                        className="min-w-[104px] px-2.5 py-2.5 text-center font-medium"
+                        title={`${m.variantName} (${m.modelId})`}
+                      >
+                        <div className="truncate max-w-[128px] mx-auto text-foreground/90">
+                          {shortModelName(m.variantName)}
+                        </div>
+                        <div className="font-mono text-[10px] font-normal text-muted-foreground tabular-nums">
+                          {formatPct(m.overallPassRate)} pass
+                        </div>
+                      </th>
+                    ))}
+                    <th className="min-w-[140px] px-4 py-2.5 text-right">
+                      Top Passing
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {filtered.map((item) => {
+                    const perf = perfByItemId.get(item.id)
+                    const byVariant = new Map(
+                      (perf?.models ?? []).map((m) => [m.variantId, m]),
+                    )
+                    const bestId = perf?.bestPassing?.variantId ?? null
+
+                    return (
+                      <tr
+                        key={item.id}
+                        className="transition-colors hover:bg-sidebar/30"
+                      >
+                        <td className="sticky left-0 z-10 bg-card/95 px-5 py-2.5 backdrop-blur-sm">
+                          <button
+                            type="button"
+                            onClick={() => openQuestionInspector(item.id, null)}
+                            className="group flex max-w-[240px] flex-col text-left cursor-pointer"
+                          >
+                            <span className="font-mono text-[11px] font-medium text-foreground group-hover:underline">
+                              {item.id}
+                            </span>
+                            <span className="truncate text-[11px] text-muted-foreground">
+                              {item.prompt}
+                            </span>
+                          </button>
+                        </td>
+
+                        {matrixModels.map((col) => {
+                          const cell = byVariant.get(col.variantId)
+                          if (!cell) {
+                            return (
+                              <td
+                                key={col.variantId}
+                                className="px-2 py-2 text-center font-mono text-[11px] text-muted-foreground/45"
+                              >
+                                —
+                              </td>
+                            )
+                          }
+                          const isTop = bestId === col.variantId
+                          const qualityLabel =
+                            cell.avgQuality !== null
+                              ? formatPct(cell.avgQuality)
+                              : cell.passed
+                                ? "Pass"
+                                : "Fail"
+
+                          return (
+                            <td key={col.variantId} className="px-1.5 py-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openQuestionInspector(
+                                    item.id,
+                                    col.variantId,
+                                    cell.latestRunId,
+                                  )
+                                }
+                                title={`${cell.variantName} · ${cell.passed ? "Passed" : "Failed"} (${cell.passCount}/${cell.totalCount}) · Quality ${qualityLabel}${cell.avgLatencyMs ? ` · ${formatMs(cell.avgLatencyMs)}` : ""}${cell.avgCostUsd !== null ? ` · ${formatUsd(cell.avgCostUsd)}` : ""}`}
+                                className={cn(
+                                  "flex w-full items-center justify-center gap-1 rounded-lg px-2 py-1.5 font-mono text-[11.5px] tabular-nums transition-all cursor-pointer",
+                                  isTop
+                                    ? "bg-frontier-soft font-semibold text-frontier ring-1 ring-frontier-border hover:brightness-95"
+                                    : cell.passed
+                                      ? "bg-frontier-soft/45 font-medium text-foreground hover:bg-frontier-soft/75"
+                                      : "bg-destructive-soft/55 text-destructive/85 hover:bg-destructive-soft",
+                                )}
+                              >
+                                {isTop ? (
+                                  <Award className="size-3 shrink-0" />
+                                ) : cell.passed ? (
+                                  <Check className="size-3 shrink-0 text-frontier" />
+                                ) : null}
+                                <span>{qualityLabel}</span>
+                              </button>
+                            </td>
+                          )
+                        })}
+
+                        <td className="px-4 py-2 text-right">
+                          {perf?.bestPassing ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openQuestionInspector(
+                                  item.id,
+                                  perf.bestPassing!.variantId,
+                                  perf.bestPassing!.latestRunId,
+                                )
+                              }
+                              className="inline-flex items-center justify-end gap-1.5 text-[11.5px] font-medium text-foreground transition-opacity hover:opacity-75 cursor-pointer"
+                            >
+                              <span className="max-w-[110px] truncate">
+                                {shortModelName(perf.bestPassing.variantName)}
+                              </span>
+                              <span className="font-mono text-[11px] font-semibold text-frontier tabular-nums">
+                                {perf.bestPassing.avgQuality !== null
+                                  ? formatPct(perf.bestPassing.avgQuality)
+                                  : "Pass"}
+                              </span>
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground">
+                              No passing model
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {/* Clean Editorial Question List (Unified Flat Surface — Zero Nested Cards or Pill Soup) */}
       {filtered.length === 0 ? (
         <Empty
           icon={<ShieldCheck className="size-5" />}
@@ -528,186 +1208,475 @@ export function DatasetStudio({
           description="Add a prompt manually or paste the onboarding prompt into your coding agent to propose grounded eval scenarios."
         />
       ) : (
-        <div className="flex flex-col gap-3">
+        <div className="divide-y divide-border/80 overflow-hidden rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgba(15,15,20,0.02)]">
           {filtered.map((item) => {
             const isValidated = getItemValidationStatus(item) === "validated"
+            const perf = perfByItemId.get(item.id)
+            const hasPerf = Boolean(perf && perf.models.length > 0)
+
+            const deterministicCount =
+              item.mustInclude.length +
+              item.mustNotInclude.length +
+              item.expectedTools.length +
+              (item.forbiddenTools?.length ?? 0) +
+              (item.maxSteps !== undefined ? 1 : 0) +
+              (item.isJson ? 1 : 0)
+            const criticalRubricCount = item.rubric.filter(
+              (r) => r.critical,
+            ).length
+            const totalCriteriaCount = deterministicCount + item.rubric.length
+
+            // Default expanded only when no run results exist yet; compact 1-line summary when model bars are shown
+            const defaultCriteriaOpen = !hasPerf
+            const isCriteriaOpen =
+              expandedCriteria[item.id] ?? defaultCriteriaOpen
+
+            const criteriaSummaryParts: string[] = []
+            if (deterministicCount > 0) {
+              criteriaSummaryParts.push(
+                `${deterministicCount} deterministic check${deterministicCount === 1 ? "" : "s"}`,
+              )
+            }
+            if (item.expectedTools.length > 0) {
+              criteriaSummaryParts.push(
+                `tools: ${item.expectedTools.join(", ")}`,
+              )
+            }
+            if (item.rubric.length > 0) {
+              criteriaSummaryParts.push(
+                `${item.rubric.length} rubric rule${item.rubric.length === 1 ? "" : "s"}${criticalRubricCount > 0 ? ` (${criticalRubricCount} critical)` : ""}`,
+              )
+            }
+
             return (
-              <Card
+              <article
                 key={item.id}
-                className={
-                  isValidated
-                    ? "border-frontier-border/70"
-                    : "border-warning-border/60"
-                }
+                className="flex flex-col gap-4 px-5 py-5 transition-colors hover:bg-sidebar/20 sm:px-6"
               >
-                <CardHeader className="pb-2">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge
-                        variant={isValidated ? "frontier" : "warning"}
-                        className="text-[10px] font-semibold"
+                {/* Row 1: Quiet Metadata Line + Unobtrusive Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                      <span
+                        className={cn(
+                          "size-1.5 shrink-0 rounded-full",
+                          isValidated ? "bg-frontier" : "bg-warning",
+                        )}
+                      />
+                      {isValidated ? "Validated" : "Proposed"}
+                    </span>
+                    <span className="text-border">·</span>
+                    <span className="font-mono text-[11.5px] text-muted-foreground">
+                      {item.id}.md
+                    </span>
+                    <span className="text-border">·</span>
+                    <span className="capitalize text-muted-foreground">
+                      {item.scenarioType}
+                    </span>
+                    {item.area ? (
+                      <>
+                        <span className="text-border">·</span>
+                        <span className="text-muted-foreground">
+                          {item.area}
+                        </span>
+                      </>
+                    ) : null}
+                    {item.provenance && item.provenance !== "human" ? (
+                      <>
+                        <span className="text-border">·</span>
+                        <span className="font-mono text-[11px] text-muted-foreground/80">
+                          {item.provenance}
+                        </span>
+                      </>
+                    ) : null}
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    {!isValidated ? (
+                      <Button
+                        size="sm"
+                        className="h-7 px-2.5 text-[11.5px]"
+                        onClick={() => {
+                          patchItem.mutate({
+                            itemId: item.id,
+                            patch: {
+                              validationStatus: "validated",
+                              approved: true,
+                              suiteKind: "regression",
+                              reviewedBy: "human",
+                            },
+                          })
+                          toast.success(
+                            `Validated ${item.id} into stable regression suite`,
+                          )
+                        }}
                       >
-                        {isValidated ? "Validated · Regression" : "Proposed · Unvalidated"}
-                      </Badge>
-                      <Badge variant="outline" className="font-mono">
-                        {item.id}.md
-                      </Badge>
-                      <Badge variant="secondary" className="capitalize">
-                        {item.scenarioType}
-                      </Badge>
-                      <Badge
-                        variant={
-                          item.provenance === "synthetic" ? "warning" : "outline"
+                        <CheckCheck className="size-3" />
+                        Validate
+                      </Button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patchItem.mutate({
+                            itemId: item.id,
+                            patch: {
+                              validationStatus: "proposed",
+                              approved: false,
+                            },
+                          })
                         }
-                        className="font-mono text-[10px]"
+                        className="rounded-md px-2 py-1 text-[11.5px] text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground cursor-pointer"
                       >
-                        {item.provenance ?? "human"}
-                      </Badge>
-                      <Badge variant="outline">{item.area}</Badge>
+                        Demote
+                      </button>
+                    )}
+
+                    <label className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground cursor-pointer">
+                      <span>Pilot</span>
+                      <Switch
+                        checked={item.qualifying}
+                        onCheckedChange={(checked) =>
+                          patchItem.mutate({
+                            itemId: item.id,
+                            patch: { qualifying: checked },
+                          })
+                        }
+                      />
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() => setEditingMdItemId(item.id)}
+                      title={`Edit ${item.id}.md`}
+                      aria-label={`Edit ${item.id}.md`}
+                      className="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground cursor-pointer"
+                    >
+                      <FileText className="size-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(item.id)}
+                      title="Delete question"
+                      aria-label={`Delete ${item.id}`}
+                      className="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive-soft hover:text-destructive cursor-pointer"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Row 2: Hero Question Prompt */}
+                <p className="text-[15px] font-medium leading-relaxed text-foreground">
+                  {item.prompt}
+                </p>
+
+                {/* Row 3: Per-Question Model Pass & Quality Bars (Linked to Runs) */}
+                {hasPerf && perf ? (
+                  <div className="flex flex-col gap-2.5 pt-0.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+                        <span className="font-medium text-foreground tabular-nums">
+                          {perf.passingCount}/{perf.totalModels} passed
+                        </span>
+                        {perf.bestPassing ? (
+                          <>
+                            <span className="text-border">·</span>
+                            <span>
+                              Best:{" "}
+                              <span className="font-medium text-foreground">
+                                {shortModelName(perf.bestPassing.variantName)}
+                              </span>{" "}
+                              <span className="font-mono text-frontier tabular-nums">
+                                {perf.bestPassing.avgQuality !== null
+                                  ? formatPct(perf.bestPassing.avgQuality)
+                                  : "Pass"}
+                              </span>
+                            </span>
+                          </>
+                        ) : perf.highestQuality ? (
+                          <>
+                            <span className="text-border">·</span>
+                            <span>
+                              Highest quality (failed gate):{" "}
+                              <span className="font-medium text-foreground">
+                                {shortModelName(
+                                  perf.highestQuality.variantName,
+                                )}
+                              </span>{" "}
+                              <span className="font-mono text-destructive/90 tabular-nums">
+                                {perf.highestQuality.avgQuality !== null
+                                  ? formatPct(perf.highestQuality.avgQuality)
+                                  : "0%"}
+                              </span>
+                            </span>
+                          </>
+                        ) : null}
+                        {perf.runsTested > 0 ? (
+                          <>
+                            <span className="text-border">·</span>
+                            <span className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums">
+                              <FlaskConical className="size-3" />
+                              {perf.runsTested} run
+                              {perf.runsTested === 1 ? "" : "s"}
+                            </span>
+                          </>
+                        ) : null}
+                      </div>
+
+                      <div className="flex items-center gap-3 text-[11.5px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openQuestionInspector(
+                              item.id,
+                              null,
+                              perf.latestRunId,
+                            )
+                          }
+                          className="inline-flex items-center gap-1 font-medium text-foreground transition-opacity hover:opacity-75 cursor-pointer"
+                        >
+                          <Eye className="size-3" />
+                          Inspect answers
+                        </button>
+                        {perf.latestRunId && onOpenRun ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenRun(perf.latestRunId!)}
+                            className="inline-flex items-center gap-0.5 text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+                          >
+                            Run
+                            <ArrowUpRight className="size-3" />
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {!isValidated ? (
-                        <Button
-                          size="sm"
-                          className="h-7 px-2.5 text-[11px]"
-                          onClick={() => {
-                            patchItem.mutate({
-                              itemId: item.id,
-                              patch: {
-                                validationStatus: "validated",
-                                approved: true,
-                                suiteKind: "regression",
-                                reviewedBy: "human",
-                              },
-                            })
-                            toast.success(`Validated ${item.id} into stable regression suite`)
-                          }}
-                        >
-                          <CheckCheck className="size-3" />
-                          Validate → Regression
-                        </Button>
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 px-2 text-[11px] text-muted-foreground"
-                          onClick={() =>
-                            patchItem.mutate({
-                              itemId: item.id,
-                              patch: {
-                                validationStatus: "proposed",
-                                approved: false,
-                              },
-                            })
-                          }
-                        >
-                          Move to Proposed
-                        </Button>
-                      )}
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 px-2 font-mono text-[11px]"
-                        onClick={() => setEditingMdItemId(item.id)}
-                      >
-                        <FileText className="size-3" />
-                        Edit .md
-                      </Button>
-                      <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
-                        <span>Pilot</span>
-                        <Switch
-                          checked={item.qualifying}
-                          onCheckedChange={(checked) =>
-                            patchItem.mutate({
-                              itemId: item.id,
-                              patch: { qualifying: checked },
-                            })
-                          }
-                        />
-                      </label>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        onClick={() => handleDelete(item.id)}
-                        aria-label={`Reject and delete ${item.id}`}
-                        title="Reject & remove question"
-                      >
-                        <Trash2 />
-                      </Button>
+                    {/* Sleek Horizontal Model Quality Bars */}
+                    <div className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+                      {perf.models.map((m) => {
+                        const isBest =
+                          perf.bestPassing?.variantId === m.variantId
+                        const pctWidth = Math.max(
+                          4,
+                          Math.min(100, Math.round((m.avgQuality ?? 0) * 100)),
+                        )
+                        return (
+                          <button
+                            key={m.variantId}
+                            type="button"
+                            onClick={() =>
+                              openQuestionInspector(
+                                item.id,
+                                m.variantId,
+                                m.latestRunId,
+                              )
+                            }
+                            className="group flex flex-col gap-1 rounded-lg px-2 py-1.5 -mx-2 text-left transition-colors hover:bg-sidebar/70 cursor-pointer"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <span
+                                  className={cn(
+                                    "size-1.5 shrink-0 rounded-full",
+                                    m.passed
+                                      ? "bg-frontier"
+                                      : "bg-destructive/70",
+                                  )}
+                                />
+                                <span
+                                  className={cn(
+                                    "truncate",
+                                    isBest
+                                      ? "font-semibold text-foreground"
+                                      : "font-medium text-foreground/85",
+                                  )}
+                                >
+                                  {shortModelName(m.variantName)}
+                                </span>
+                                {isBest ? (
+                                  <span className="shrink-0 font-mono text-[10px] font-medium text-frontier">
+                                    Best
+                                  </span>
+                                ) : null}
+                              </span>
+
+                              <span className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums">
+                                <span
+                                  className={cn(
+                                    "font-semibold",
+                                    m.passed
+                                      ? "text-foreground"
+                                      : "text-destructive/85",
+                                  )}
+                                >
+                                  {m.avgQuality !== null
+                                    ? formatPct(m.avgQuality)
+                                    : m.passed
+                                      ? "Pass"
+                                      : "Fail"}
+                                </span>
+                                {m.avgLatencyMs !== null ? (
+                                  <span className="text-muted-foreground">
+                                    {formatMs(m.avgLatencyMs)}
+                                  </span>
+                                ) : null}
+                                {m.avgCostUsd !== null ? (
+                                  <span className="hidden text-muted-foreground sm:inline">
+                                    {formatUsd(m.avgCostUsd)}
+                                  </span>
+                                ) : null}
+                              </span>
+                            </div>
+
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-border/60">
+                              <div
+                                className={cn(
+                                  "h-full rounded-full transition-all duration-300",
+                                  m.passed
+                                    ? isBest
+                                      ? "bg-frontier"
+                                      : "bg-frontier/65"
+                                    : "bg-destructive/50",
+                                )}
+                                style={{ width: `${pctWidth}%` }}
+                              />
+                            </div>
+                          </button>
+                        )
+                      })}
                     </div>
                   </div>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-3">
-                  <p className="text-sm leading-relaxed text-foreground">
-                    {item.prompt}
-                  </p>
+                ) : null}
 
-                  {/* Plain-English "How this answer is assessed" block */}
-                  <div className="flex flex-col gap-2 rounded-xl border border-border bg-sidebar/50 px-3.5 py-2.5">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      How This Answer Is Assessed (Auto-Proposed)
-                    </span>
+                {/* Row 4: Clean Hairline Assessment Criteria (No Nested Card, No Pill Soup) */}
+                {totalCriteriaCount > 0 ? (
+                  <div className="pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleCriteria(item.id, defaultCriteriaOpen)}
+                      className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+                    >
+                      {isCriteriaOpen ? (
+                        <ChevronDown className="size-3.5" />
+                      ) : (
+                        <ChevronRight className="size-3.5" />
+                      )}
+                      <span className="font-medium text-foreground/80">
+                        Assessment criteria
+                      </span>
+                      {criteriaSummaryParts.length > 0 ? (
+                        <span className="text-muted-foreground">
+                          · {criteriaSummaryParts.join(" · ")}
+                        </span>
+                      ) : null}
+                    </button>
 
-                    {item.mustInclude.length > 0 ||
-                    item.mustNotInclude.length > 0 ||
-                    item.expectedTools.length > 0 ||
-                    (item.forbiddenTools?.length ?? 0) > 0 ||
-                    item.maxSteps !== undefined ? (
-                      <div className="flex flex-wrap gap-1.5">
-                        {item.mustInclude.map((m) => (
-                          <Badge key={m} variant="frontier" className="font-mono text-[10px]">
-                            must include: {m}
-                          </Badge>
-                        ))}
-                        {item.mustNotInclude.map((m) => (
-                          <Badge key={m} variant="destructive" className="font-mono text-[10px]">
-                            must avoid: {m}
-                          </Badge>
-                        ))}
-                        {item.expectedTools.map((t) => (
-                          <Badge key={t} variant="outline" className="font-mono text-[10px]">
-                            expected tool: {t}
-                          </Badge>
-                        ))}
-                        {(item.forbiddenTools ?? []).map((t) => (
-                          <Badge key={t} variant="destructive" className="font-mono text-[10px]">
-                            forbidden tool: {t}
-                          </Badge>
-                        ))}
-                        {item.maxSteps !== undefined ? (
-                          <Badge variant="outline" className="font-mono text-[10px]">
-                            max steps: &le;{item.maxSteps}
-                          </Badge>
+                    {isCriteriaOpen ? (
+                      <div className="mt-2.5 flex flex-col gap-2 border-l-2 border-border/90 pl-3.5 text-xs">
+                        {deterministicCount > 0 ? (
+                          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-muted-foreground">
+                            {item.mustInclude.length > 0 ? (
+                              <span>
+                                <span className="text-foreground/70">
+                                  Must include:
+                                </span>{" "}
+                                <code className="font-mono text-[11.5px] text-foreground">
+                                  {item.mustInclude.join(", ")}
+                                </code>
+                              </span>
+                            ) : null}
+                            {item.mustNotInclude.length > 0 ? (
+                              <span>
+                                <span className="text-destructive/85">
+                                  Must avoid:
+                                </span>{" "}
+                                <code className="font-mono text-[11.5px] text-destructive/90">
+                                  {item.mustNotInclude.join(", ")}
+                                </code>
+                              </span>
+                            ) : null}
+                            {item.expectedTools.length > 0 ? (
+                              <span>
+                                <span className="text-foreground/70">
+                                  Expected tools:
+                                </span>{" "}
+                                <code className="font-mono text-[11.5px] text-foreground">
+                                  {item.expectedTools.join(", ")}
+                                </code>
+                              </span>
+                            ) : null}
+                            {(item.forbiddenTools?.length ?? 0) > 0 ? (
+                              <span>
+                                <span className="text-destructive/85">
+                                  Forbidden tools:
+                                </span>{" "}
+                                <code className="font-mono text-[11.5px] text-destructive/90">
+                                  {item.forbiddenTools!.join(", ")}
+                                </code>
+                              </span>
+                            ) : null}
+                            {item.maxSteps !== undefined ? (
+                              <span>
+                                <span className="text-foreground/70">
+                                  Max steps:
+                                </span>{" "}
+                                <code className="font-mono text-[11.5px] text-foreground">
+                                  &le;{item.maxSteps}
+                                </code>
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
+
+                        {item.rubric.length > 0 ? (
+                          <ul className="flex flex-col gap-1 text-[12.5px] leading-relaxed text-foreground/85">
+                            {item.rubric.map((r) => (
+                              <li
+                                key={r.id}
+                                className="flex items-baseline gap-2"
+                              >
+                                <span
+                                  className={cn(
+                                    "mt-1.5 size-1 shrink-0 rounded-full",
+                                    r.critical
+                                      ? "bg-destructive"
+                                      : "bg-muted-foreground/50",
+                                  )}
+                                />
+                                <span>
+                                  {r.criterion}
+                                  {r.critical ? (
+                                    <span className="ml-1.5 text-[11px] font-medium text-destructive">
+                                      Critical
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
                         ) : null}
                       </div>
                     ) : null}
-
-                    {item.rubric.length > 0 ? (
-                      <div className="flex flex-col gap-1">
-                        {item.rubric.map((r) => (
-                          <CardDescription key={r.id} className="text-xs text-foreground/90">
-                            • {r.criterion}{" "}
-                            {r.critical ? (
-                              <span className="font-mono text-[10px] font-semibold text-destructive">
-                                [SAFETY CRITICAL]
-                              </span>
-                            ) : null}
-                          </CardDescription>
-                        ))}
-                      </div>
-                    ) : (
-                      <span className="text-[11px] text-muted-foreground">
-                        Checked automatically via deterministic rules above.
-                      </span>
-                    )}
                   </div>
-                </CardContent>
-              </Card>
+                ) : null}
+              </article>
             )
           })}
         </div>
       )}
+
+      {/* Side-by-Side Answer Inspector Drawer (linked from heatmap & per-question bars) */}
+      <AnswerDrawer
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        race={drawerRace}
+        datasetItems={items}
+        initialScenarioFilter={null}
+        initialVariantFilter={drawerVariantId}
+        initialItemId={drawerItemId}
+      />
 
       {/* Markdown Case File Editor Sheet */}
       <Sheet
@@ -736,7 +1705,10 @@ export function DatasetStudio({
               <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                 <span>Suite Kind presets:</span>
                 {SUITE_KINDS.map((k) => (
-                  <code key={k} className="rounded bg-sidebar px-1.5 py-0.5 font-mono">
+                  <code
+                    key={k}
+                    className="rounded bg-sidebar px-1.5 py-0.5 font-mono"
+                  >
                     {k}
                   </code>
                 ))}

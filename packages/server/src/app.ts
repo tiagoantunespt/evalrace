@@ -50,6 +50,7 @@ import {
   resolveConfiguredProviders,
   resolveProviderApiKey,
   resolveProviderForVariant,
+  resolveWorkspaceAgents,
   sanitizeSlug,
   saveAppInventory,
   saveDatasetItems,
@@ -259,12 +260,14 @@ export function createEvalRaceApp(options: CreateAppOptions) {
   // Workspace status & onboarding overview
   app.get("/api/status", (c) => {
     const config = loadWorkspaceConfig(repoPath)
+    const inventory = loadAppInventory(repoPath)
     const proposals = listProposals(repoPath)
     return c.json({
       serverBaseUrl,
       mcpUrl: `${serverBaseUrl}/mcp`,
       inspection: inspectRepository(repoPath),
-      inventory: loadAppInventory(repoPath),
+      inventory,
+      agents: resolveWorkspaceAgents(config, inventory),
       config: redactConfigForClient(repoPath, config),
       harnesses: detectInstalledHarnesses(serverBaseUrl),
       datasets: listDatasets(repoPath),
@@ -659,6 +662,7 @@ export function createEvalRaceApp(options: CreateAppOptions) {
 
   app.post("/api/races", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as {
+      agentId?: string
       datasetName?: string
       stage?: "qualifying" | "full"
       variantIds?: string[]

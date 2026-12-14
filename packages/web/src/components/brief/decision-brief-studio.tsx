@@ -2,6 +2,7 @@ import { useMemo, useState } from "react"
 import {
   AlertTriangle,
   ArrowRight,
+  Bot,
   Check,
   ChevronDown,
   ChevronRight,
@@ -14,7 +15,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
-import type { DatasetItem, PlanTier, RaceRun } from "@evalrace/core"
+import type { AgentTarget, DatasetItem, PlanTier, RaceRun } from "@evalrace/core"
 import { computeDecisionBrief } from "@evalrace/core/brief"
 import {
   buildRoutingCodeSnippet,
@@ -44,13 +45,16 @@ import {
   useRaceReviews,
   useRaces,
 } from "@/hooks/use-evalrace"
-import { cn, formatMs, formatPct, formatUsd } from "@/lib/utils"
+import { cn, formatMs, formatPct, formatUsd, runMatchesAgent } from "@/lib/utils"
 
 type DashboardLens = "summary" | "winners" | "analytics" | "next"
 
 type Props = {
   datasetItems: DatasetItem[]
   plans: PlanTier[]
+  agents?: AgentTarget[]
+  selectedAgentId?: string
+  onSelectAgentId?: (id: string) => void
   pendingProposalCount: number
   activeRunId: string | null
   tenantId?: string
@@ -77,6 +81,9 @@ type Props = {
 export function DecisionBriefStudio({
   datasetItems,
   plans,
+  agents = [],
+  selectedAgentId = "all",
+  onSelectAgentId,
   pendingProposalCount,
   activeRunId,
   tenantId = "local",
@@ -87,7 +94,16 @@ export function DecisionBriefStudio({
   onNavigate,
 }: Props) {
   const racesQuery = useRaces()
-  const races = racesQuery.data?.races ?? []
+  const allRaces = racesQuery.data?.races ?? []
+  const races = useMemo(
+    () => allRaces.filter((r) => runMatchesAgent(r, selectedAgentId, agents)),
+    [allRaces, selectedAgentId, agents],
+  )
+  const activeAgent =
+    selectedAgentId !== "all"
+      ? (agents.find((a) => a.id === selectedAgentId) ?? null)
+      : null
+  const showAgentFleet = agents.length >= 2 && selectedAgentId === "all"
   const selectedRace: RaceRun | null =
     races.find((r) => r.id === activeRunId) ?? races[0] ?? null
 
@@ -181,13 +197,22 @@ export function DecisionBriefStudio({
     return (
       <div className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-12 sm:px-8 sm:py-20 studio-enter">
         <div className="flex flex-col gap-3">
+          {activeAgent ? (
+            <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground">
+              <Bot className="size-3.5 text-muted-foreground" />
+              {activeAgent.name}
+            </span>
+          ) : null}
           <h2 className="font-display text-3xl font-semibold tracking-tight text-foreground">
-            Find the right model for your agent
+            {activeAgent
+              ? `No experiments for ${activeAgent.name} yet`
+              : "Find the right model for your agent"}
           </h2>
           <p className="max-w-lg text-[15px] leading-relaxed text-muted-foreground">
-            Connect your coding agent over local MCP to stage a tailored
-            evaluation plan, or launch a quick race to generate a clear decision
-            brief.
+            {activeAgent
+              ? activeAgent.description ||
+                "Start a guided evaluation scoped to this agent to compare models and track quality."
+              : "Connect your coding agent over local MCP to stage a tailored evaluation plan, or launch a quick race to generate a clear decision brief."}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -200,13 +225,23 @@ export function DecisionBriefStudio({
             Start Guided Evaluation
             <ArrowRight data-icon="inline-end" />
           </Button>
-          <Button
-            size="lg"
-            variant="outline"
-            onClick={() => onNavigate("race")}
-          >
-            Open Live Arena
-          </Button>
+          {activeAgent && onSelectAgentId ? (
+            <Button
+              size="lg"
+              variant="outline"
+              onClick={() => onSelectAgentId("all")}
+            >
+              View All Agents
+            </Button>
+          ) : (
+            <Button
+              size="lg"
+              variant="outline"
+              onClick={() => onNavigate("race")}
+            >
+              Open Live Arena
+            </Button>
+          )}
         </div>
       </div>
     )
@@ -232,6 +267,100 @@ export function DecisionBriefStudio({
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-6 sm:gap-8 sm:px-10 sm:py-10 studio-enter">
+      {/* Quiet Multi-Agent Fleet Strip (only when 2+ agents exist and viewing All Agents) */}
+      {showAgentFleet ? (
+        <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgba(15,15,20,0.02)]">
+          <div className="flex items-center justify-between border-b border-border/80 px-5 py-3">
+            <div className="flex items-center gap-2">
+              <Bot className="size-3.5 text-muted-foreground" />
+              <span className="font-display text-[13.5px] font-semibold text-foreground">
+                Agents in this repository
+              </span>
+              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                {agents.length}
+              </span>
+            </div>
+            <span className="text-[11px] text-muted-foreground">
+              Click an agent to scope Overview, Questions &amp; Experiments
+            </span>
+          </div>
+          <div className="divide-y divide-border/70">
+            {agents.map((ag) => {
+              const agRuns = allRaces.filter((r) =>
+                runMatchesAgent(r, ag.id, agents),
+              )
+              const latest = agRuns[0] ?? null
+              const best = latest
+                ? ([...latest.summaries]
+                    .filter((s) => s.itemsCompleted > 0)
+                    .sort((a, b) => {
+                      if (a.gatePassed !== b.gatePassed) {
+                        return a.gatePassed ? -1 : 1
+                      }
+                      return b.qualityScore - a.qualityScore
+                    })[0] ?? null)
+                : null
+
+              return (
+                <div
+                  key={ag.id}
+                  onClick={() => onSelectAgentId?.(ag.id)}
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs transition-colors hover:bg-sidebar/45 cursor-pointer"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-foreground">
+                        {ag.name}
+                      </span>
+                      {ag.datasetName ? (
+                        <span className="font-mono text-[11px] text-muted-foreground">
+                          {ag.datasetName}
+                        </span>
+                      ) : null}
+                    </div>
+                    {ag.description || ag.entrypoint ? (
+                      <p className="mt-0.5 truncate text-[11.5px] text-muted-foreground">
+                        {ag.description || ag.entrypoint}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-4">
+                    {best ? (
+                      <div className="flex items-center gap-2 font-mono text-[11.5px] tabular-nums">
+                        <span
+                          className={cn(
+                            "size-1.5 rounded-full",
+                            best.gatePassed ? "bg-frontier" : "bg-destructive",
+                          )}
+                        />
+                        <span className="max-w-[140px] truncate font-sans font-medium text-foreground">
+                          {best.variantName}
+                        </span>
+                        <span className="text-muted-foreground">
+                          {formatPct(best.qualityScore)}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-muted-foreground">
+                        No runs yet
+                      </span>
+                    )}
+                    <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                      {agRuns.length} run{agRuns.length === 1 ? "" : "s"}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                      Focus
+                      <ArrowRight className="size-3" />
+                    </span>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      ) : null}
+
       {/* Quiet HITL Approval Strip (only when pending) */}
       {pendingProposalCount > 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning-border bg-warning-soft/60 px-5 py-3 text-xs">

@@ -172,64 +172,115 @@ export function FilterDivider({ className }: { className?: string }) {
  * ElevenLabs-style key-value filter chip (`h-8 rounded-lg`):
  * displays a quiet label prefix separated by a subtle hairline from its control/value.
  */
+/**
+ * ElevenLabs-style unified filter chip (`h-8 rounded-lg`):
+ * single clean surface with a muted label and crisp medium value — no heavy split box.
+ */
 export function FilterChip({
   label,
   icon,
+  active = false,
   children,
   className,
 }: {
   label: string
   icon?: React.ReactNode
+  active?: boolean
   children: React.ReactNode
   className?: string
 }) {
   return (
     <div
       className={cn(
-        "inline-flex h-8 items-center overflow-hidden rounded-lg border border-border bg-card text-xs shadow-[0_1px_1px_rgba(15,15,20,0.02)]",
+        "inline-flex h-8 items-center gap-1.5 rounded-lg border bg-card pl-2.5 pr-1 text-xs shadow-[0_1px_1px_rgba(15,15,20,0.02)] transition-colors",
+        active
+          ? "border-foreground/30 text-foreground"
+          : "border-border hover:border-foreground/20",
         className,
       )}
     >
-      <span className="inline-flex h-full items-center gap-1.5 border-r border-border/80 bg-sidebar/55 px-2.5 text-[11.5px] font-medium whitespace-nowrap text-muted-foreground">
+      <span className="inline-flex items-center gap-1.5 text-[11.5px] font-normal whitespace-nowrap text-muted-foreground">
         {icon}
         <span>{label}</span>
       </span>
-      <div className="inline-flex h-full items-center px-2">{children}</div>
+      <div className="inline-flex h-full items-center">{children}</div>
     </div>
   )
 }
 
-/** Compact ElevenLabs-style `h-8 rounded-lg` search field with clear button. */
+/** ElevenLabs-style search bar (`md` h-8 inline or `lg` h-10 full-width dashboard search). */
 export function FilterSearch({
   value,
   onChange,
   placeholder = "Search…",
+  size = "md",
+  rightMeta,
   className,
 }: {
   value: string
   onChange: (value: string) => void
   placeholder?: string
+  size?: "md" | "lg"
+  rightMeta?: React.ReactNode
   className?: string
 }) {
+  const isLg = size === "lg"
   return (
-    <div className={cn("relative w-full min-w-0 sm:w-auto sm:min-w-[200px]", className)}>
-      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+    <div
+      className={cn(
+        "relative w-full min-w-0",
+        !isLg && "sm:w-auto sm:min-w-[200px]",
+        className,
+      )}
+    >
+      <Search
+        className={cn(
+          "pointer-events-none absolute top-1/2 -translate-y-1/2 text-muted-foreground/80",
+          isLg ? "left-3.5 size-4" : "left-2.5 size-3.5",
+        )}
+      />
       <input
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="h-8 w-full rounded-lg border border-border bg-card pr-7 pl-8 text-xs text-foreground placeholder:text-muted-foreground/75 shadow-[0_1px_1px_rgba(15,15,20,0.02)] outline-none transition-colors hover:border-foreground/25 focus:border-ring focus:ring-2 focus:ring-ring/10"
+        className={cn(
+          "w-full border border-border bg-card text-foreground placeholder:text-muted-foreground/70 shadow-[0_1px_2px_rgba(15,15,20,0.02)] outline-none transition-colors hover:border-foreground/25 focus:border-ring focus:ring-2 focus:ring-ring/10",
+          isLg
+            ? "h-10 rounded-xl pl-10 text-[13px]"
+            : "h-8 rounded-lg pl-8 text-xs",
+          value && rightMeta
+            ? "pr-24"
+            : rightMeta
+              ? "pr-20"
+              : value
+                ? "pr-8"
+                : "pr-3",
+        )}
       />
-      {value ? (
-        <button
-          type="button"
-          onClick={() => onChange("")}
-          aria-label="Clear search"
-          className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+      {value || rightMeta ? (
+        <div
+          className={cn(
+            "absolute top-1/2 flex -translate-y-1/2 items-center gap-2",
+            isLg ? "right-3" : "right-2",
+          )}
         >
-          <X className="size-3.5" />
-        </button>
+          {value ? (
+            <button
+              type="button"
+              onClick={() => onChange("")}
+              aria-label="Clear search"
+              className="text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+            >
+              <X className="size-3.5" />
+            </button>
+          ) : null}
+          {rightMeta ? (
+            <span className="pointer-events-none font-mono text-[11px] text-muted-foreground/80 tabular-nums">
+              {rightMeta}
+            </span>
+          ) : null}
+        </div>
       ) : null}
     </div>
   )

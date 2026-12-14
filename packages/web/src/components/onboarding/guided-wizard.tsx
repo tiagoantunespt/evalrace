@@ -39,6 +39,7 @@ import type {
   AppInventory,
   ConfigProposal,
   DatasetItem,
+  ModelProviderConfig,
   PlanTier,
   RaceRun,
   RacerVariant,
@@ -140,6 +141,8 @@ function extractPlanDetails(proposals: ConfigProposal[]) {
       datasetName?: string
       items?: DatasetItem[]
     }
+    providers?: ModelProviderConfig[]
+    defaultProviderId?: string
     racers?: RacerVariant[]
     plans?: PlanTier[]
   }
@@ -153,6 +156,7 @@ type Props = {
   liveFeed?: LiveFeedEvent[]
   sseConnected?: boolean
   initialStep?: WizardStep | null
+  initialAgentId?: string | null
   fresh?: boolean
   onStepChange?: (step: WizardStep) => void
   onEnterStudio: (
@@ -168,11 +172,23 @@ export function GuidedWizard({
   liveFeed = [],
   sseConnected = true,
   initialStep = null,
+  initialAgentId = null,
   fresh = false,
   onStepChange,
   onEnterStudio,
 }: Props) {
-  const { config, harnesses, mcpUrl, plans } = status
+  const { config, harnesses, mcpUrl, plans, agents = [] } = status
+  const [targetAgentId, setTargetAgentId] = useState<string>(() => {
+    if (initialAgentId && initialAgentId !== "all") return initialAgentId
+    if (config.activeAgentId && config.activeAgentId !== "all") {
+      return config.activeAgentId
+    }
+    return agents[0]?.id ?? "all"
+  })
+  const selectedTargetAgent =
+    targetAgentId !== "all"
+      ? (agents.find((a) => a.id === targetAgentId) ?? null)
+      : null
   const installedHarnesses = harnesses.filter((h) => h.installed)
 
   const proposalsQuery = useProposals()
@@ -469,6 +485,11 @@ export function GuidedWizard({
   const manualPrompt = [
     `Use the \`evalrace\` skill and local EvalRace MCP (${mcpUrl}) for project "${projectId}" (tenantId: "${tenantId}", taskId: "${activeTask.id}", repoPath: ${config.repoPath}).`,
     ``,
+    ...(selectedTargetAgent
+      ? [
+          `Target agent: "${selectedTargetAgent.name}" (agentId: "${selectedTargetAgent.id}"${selectedTargetAgent.entrypoint ? `, entrypoint: ${selectedTargetAgent.entrypoint}` : ""})`,
+        ]
+      : []),
     `Goal: ${goal}`,
     `Mode: ${targetMode === "agent" ? "Test our real application agent + tools (auto-detect entrypoint)" : "Direct model API comparison"}`,
     `Model preference: ${modelPrefDesc}`,
@@ -563,6 +584,7 @@ export function GuidedWizard({
       }
       const cap = Number(budgetCapInput)
       startRace.mutate({
+        ...(selectedTargetAgent ? { agentId: selectedTargetAgent.id } : {}),
         stage: "qualifying",
         trials: 1,
         budgetUsd:
@@ -619,7 +641,87 @@ export function GuidedWizard({
     planDetails?.racers ?? config.racers.filter((r) => r.enabled)
   const proposedItems = planDetails?.dataset?.items ?? datasetItems
   const proposedPlans = planDetails?.plans ?? plans ?? []
-  const needsApiKey = !config.hasOpenRouterKey
+
+  // Provider-aware credential check: never prompt for OpenRouter when the repo
+  // or proposed racers use another provider (e.g., Microsoft Foundry, OpenAI,
+  // Anthropic, Google Gemini, local Ollama, or an app adapter with its own env).
+  const detectedProviders = status.inspection?.detectedProviders ?? []
+  const hasDetectedNonOpenRouterProvider = detectedProviders.some(
+    (d) => d.kind !== "openrouter" && (d.hasKeyInEnv || d.kind === "ollama"),
+  )
+  const effectiveProviders: ModelProviderConfig[] =
+    planDetails?.providers && planDetails.providers.length > 0
+      ? planDetails.providers
+      : config.providers && config.providers.length > 0
+        ? config.providers
+        : []
+  const effectiveDefaultProviderId =
+    planDetails?.defaultProviderId ||
+    config.defaultProviderId ||
+    effectiveProviders[0]?.id ||
+    "openrouter"
+
+  const requiredProviders = useMemo(() => {
+    // In adapter mode, the repo's own adapter runs with the repo's provider/env.
+    // Don't require an OpenRouter key unless the adapter explicitly lacks any detected provider.
+    if (proposedIsAdapter && hasDetectedNonOpenRouterProvider) {
+      return [] as ModelProviderConfig[]
+    }
+    const providerIds = new Set<string>()
+    for (const r of proposedRacers) {
+      if (r.providerId) {
+        providerIds.add(r.providerId)
+      } else if (!hasDetectedNonOpenRouterProvider || effectiveProviders.some((p) => p.id === effectiveDefaultProviderId && p.kind !== "openrouter")) {
+        providerIds.add(effectiveDefaultProviderId)
+      }
+    }
+    if (providerIds.size === 0 && !hasDetectedNonOpenRouterProvider) {
+      providerIds.add(effectiveDefaultProviderId)
+    }
+    return [...providerIds]
+      .map((id) => effectiveProviders.find((p) => p.id === id))
+      .filter((p): p is ModelProviderConfig => Boolean(p))
+  }, [
+    effectiveDefaultProviderId,
+    effectiveProviders,
+    hasDetectedNonOpenRouterProvider,
+    proposedIsAdapter,
+    proposedRacers,
+  ])
+
+  const missingProviders = useMemo(() => {
+    return requiredProviders.filter((p) => {
+      if (p.authStyle === "none" || p.kind === "ollama") return false
+      if (config.providerKeyStatus?.[p.id]) return false
+      if (p.kind === "openrouter" && config.hasOpenRouterKey) return false
+      if (detectedProviders.some((d) => d.kind === p.kind && d.hasKeyInEnv)) {
+        return false
+      }
+      // If the repo already has another configured provider (e.g. Microsoft Foundry)
+      // and OpenRouter is only present as the unconfigured fallback, don't ask for OpenRouter.
+      if (
+        p.kind === "openrouter" &&
+        hasDetectedNonOpenRouterProvider &&
+        !planDetails?.providers?.some((pp) => pp.kind === "openrouter")
+      ) {
+        return false
+      }
+      return true
+    })
+  }, [
+    config.hasOpenRouterKey,
+    config.providerKeyStatus,
+    detectedProviders,
+    hasDetectedNonOpenRouterProvider,
+    planDetails?.providers,
+    requiredProviders,
+  ])
+
+  const needsOpenRouterKey =
+    missingProviders.length === 1 && missingProviders[0]?.kind === "openrouter"
+  const missingOtherProviders = missingProviders.filter(
+    (p) => p.kind !== "openrouter",
+  )
 
   const isRunningRace = activeRace?.status === "running"
   const isAwaitingJudge = activeRace?.status === "awaiting_judge"
@@ -870,6 +972,48 @@ export function GuidedWizard({
 
                 {/* Section 2: Clean Inline Settings */}
                 <div className="flex flex-col gap-5 border-t border-border/75 px-4 py-5 sm:px-7">
+                  {/* Target Agent Picker (only shown when repo has 2+ agents) */}
+                  {agents.length >= 2 ? (
+                    <div className="flex flex-col gap-2">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        Target agent
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {agents.map((ag) => {
+                          const active = targetAgentId === ag.id
+                          return (
+                            <button
+                              key={ag.id}
+                              type="button"
+                              onClick={() => setTargetAgentId(ag.id)}
+                              className={cn(
+                                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all cursor-pointer",
+                                active
+                                  ? "border-primary bg-primary text-primary-foreground"
+                                  : "border-border bg-card text-muted-foreground hover:border-foreground/25 hover:text-foreground",
+                              )}
+                            >
+                              <Bot className="size-3" />
+                              {ag.name}
+                            </button>
+                          )
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => setTargetAgentId("all")}
+                          className={cn(
+                            "rounded-full border px-3 py-1.5 text-xs font-medium transition-all cursor-pointer",
+                            targetAgentId === "all"
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border bg-card text-muted-foreground hover:border-foreground/25 hover:text-foreground",
+                          )}
+                        >
+                          All / New agent
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
                   {/* Target Mode + Model Mix in calm horizontal rhythm */}
                   <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                     <div className="flex flex-col gap-2">
@@ -1677,8 +1821,8 @@ export function GuidedWizard({
                 </div>
               ) : null}
 
-              {/* Inline OpenRouter Key Input ONLY if missing */}
-              {needsApiKey ? (
+              {/* Provider-aware credential check — only shown when an active provider lacks credentials */}
+              {needsOpenRouterKey ? (
                 <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-warning-border bg-warning-soft/50 px-5 py-4">
                   <div className="flex items-center gap-2.5 text-[13px] font-medium text-foreground">
                     <KeyRound className="size-4 text-warning" />
@@ -1700,6 +1844,23 @@ export function GuidedWizard({
                     >
                       Save
                     </Button>
+                  </div>
+                </div>
+              ) : missingOtherProviders.length > 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-warning-border bg-warning-soft/50 px-5 py-4">
+                  <div className="flex items-center gap-2.5 text-[13px] font-medium text-foreground">
+                    <KeyRound className="size-4 shrink-0 text-warning" />
+                    <span>
+                      Missing credentials for{" "}
+                      {missingOtherProviders.map((p) => p.name).join(", ")}. Set{" "}
+                      <code className="font-mono text-xs">
+                        {missingOtherProviders
+                          .map((p) => p.apiKeyEnv || "API_KEY")
+                          .join(", ")}
+                      </code>{" "}
+                      in your repo <code className="font-mono text-xs">.env</code>{" "}
+                      or configure in Settings.
+                    </span>
                   </div>
                 </div>
               ) : null}
@@ -1747,6 +1908,9 @@ export function GuidedWizard({
                       : () => {
                           const cap = Number(budgetCapInput)
                           startRace.mutate({
+                            ...(selectedTargetAgent
+                              ? { agentId: selectedTargetAgent.id }
+                              : {}),
                             stage: "qualifying",
                             trials: 1,
                             budgetUsd:

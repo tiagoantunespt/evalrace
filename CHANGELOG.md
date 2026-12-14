@@ -5,6 +5,26 @@ All notable changes to EvalRace will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-14
+
+### Added
+
+- **First-Class Multi-Agent Support (`@evalrace/core`, `@evalrace/server`, `@evalrace/web`):**
+  - Added `AgentTarget` (`agents[]`, `activeAgentId`) across `.evalrace/config.json`, `.evalrace/eval-properties.json`, HITL proposals (`evalrace_propose_plan`), and `evalrace_start_race` with automatic zero-config synthesis when `.evalrace/inventory.json` discovers 2+ AI features.
+  - Per-agent overrides for `adapterCommand`, `adapterCwd`, `executionMode`, `datasetName`, `defaultProviderId`, and `racerIds`, plus `agentId`-isolated response caching and `request.agentId` / `request.datasetName` forwarding to adapters.
+  - Adaptive Studio UI: stays completely uncluttered for single-agent repos and automatically activates the sidebar **Agent Switcher**, breadcrumb agent context badge, Overview **Agents in this repository** fleet strip, Experiments agent filter & badges, Wizard Step 1 **Target agent** picker, and **Settings → Agents** editor for multi-agent repos.
+- **Run-Linked Questions View & Model Quality Heatmap:**
+  - Redesigned the **Questions** tab with a **Pass & Quality by Question** heatmap matrix (run scope selector for latest run, individual runs, or all runs averaged; click any cell to open the side-by-side Answer Inspector).
+  - Replaced nested bordered cards and badge clutter with clean hairline question rows, per-question horizontal model quality bars (sorted best-passing-first with latency & cost), and collapsible hairline assessment criteria.
+- **Live Running Experiment Visibility:**
+  - Added a persistent **Experiment running / Awaiting harness judge** progress card at the top of the right-hand **Live Telemetry** panel, plus live clickable status indicators in the top-right header bar and sidebar.
+
+### Fixed
+
+- **Provider-Aware Wizard Credentials:** Wizard Step 2 now inspects active/proposed providers, `providerKeyStatus`, and `inspection.detectedProviders` — eliminating false `"Add your OpenRouter API key"` prompts on repos using Microsoft Foundry, OpenAI, Anthropic, Google Gemini, local Ollama, or custom gateways.
+- **Opt-In Pricing Tiers:** `loadPlanTiers()` now returns `[]` when `.evalrace/plans.json` is absent (no longer fabricating `Free / Pro / Enterprise` tiers); Pricing defaults to **Simulator & Pareto** for pure model cost math with an explicit opt-in starter template.
+- **ElevenLabs Dashboard Filter Bars:** Unified **Experiments** and **Questions** filter toolbars with a full-width search bar, single-surface filter chips, right-aligned Sort, and persistent filter visibility even when filtering to a 0-run agent.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added

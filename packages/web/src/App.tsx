@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import {
   BookOpen,
+  Bot,
   ChevronDown,
   ChevronRight,
   Compass,
@@ -54,7 +55,7 @@ import {
   useAppRouter,
   type StudioTab,
 } from "@/lib/router"
-import { cn } from "@/lib/utils"
+import { cn, runMatchesAgent } from "@/lib/utils"
 
 function handleSpaClick(
   e: React.MouseEvent<HTMLAnchorElement>,
@@ -123,7 +124,29 @@ export function App() {
   const statusQuery = useWorkspaceStatus()
   const racesQuery = useRaces()
   const status = statusQuery.data
-  const activeDatasetName = status?.config.activeDataset ?? "starter"
+  const workspaceAgents = status?.agents ?? []
+  const [selectedAgentId, setSelectedAgentId] = useState<string>("all")
+
+  // Reset selectedAgentId cleanly if the selected agent is removed
+  useEffect(() => {
+    if (
+      selectedAgentId !== "all" &&
+      workspaceAgents.length > 0 &&
+      !workspaceAgents.some((a) => a.id === selectedAgentId)
+    ) {
+      setSelectedAgentId("all")
+    }
+  }, [selectedAgentId, workspaceAgents])
+
+  const activeAgentObj =
+    selectedAgentId !== "all"
+      ? (workspaceAgents.find((a) => a.id === selectedAgentId) ?? null)
+      : null
+  const activeDatasetName =
+    activeAgentObj?.datasetName &&
+    status?.datasets.some((d) => d.name === activeAgentObj.datasetName)
+      ? activeAgentObj.datasetName
+      : (status?.config.activeDataset ?? "starter")
   const datasetQuery = useDatasetItems(activeDatasetName)
   const patchConfig = useOptimisticPatchConfig()
 
@@ -227,6 +250,7 @@ export function App() {
         liveFeed={liveFeed}
         sseConnected={sseConnected}
         initialStep={route.step}
+        initialAgentId={selectedAgentId}
         fresh={route.fresh}
         onStepChange={(nextStep) => {
           navigate(buildWizardUrl(nextStep))
@@ -250,7 +274,25 @@ export function App() {
       .toLowerCase()
       .replace(/[^a-z0-9._-]+/g, "-")
       .replace(/^-+|-+$/g, "") || "default"
-  const raceCount = racesQuery.data?.races.length ?? 0
+  const allRaces = racesQuery.data?.races ?? []
+  const scopedRaces = allRaces.filter((r) =>
+    runMatchesAgent(r, selectedAgentId, workspaceAgents),
+  )
+  const raceCount = scopedRaces.length
+  const hasMultiAgents = workspaceAgents.length >= 2
+  const runningRace =
+    allRaces.find(
+      (r) => r.status === "running" || r.status === "awaiting_judge",
+    ) ?? null
+  const runningTotalSlots = runningRace?.results.length ?? 0
+  const runningCompletedSlots =
+    runningRace?.results.filter(
+      (r) => r.status !== "queued" && r.status !== "running",
+    ).length ?? 0
+  const runningProgressPct =
+    runningTotalSlots > 0
+      ? Math.round((runningCompletedSlots / runningTotalSlots) * 100)
+      : 0
 
   const primaryNav: Array<{
     id: StudioTab
@@ -383,6 +425,67 @@ export function App() {
               </div>
             ) : null}
           </a>
+
+          {/* Adaptive Multi-Agent Switcher (only shown when repo has 2+ agents) */}
+          {hasMultiAgents ? (
+            collapsed ? (
+              <button
+                type="button"
+                onClick={toggleSidebarCollapsed}
+                title={`Agent scope: ${activeAgentObj ? activeAgentObj.name : `All agents (${workspaceAgents.length})`} — Click to expand`}
+                aria-label="Switch active agent"
+                className={cn(
+                  "relative flex size-9 items-center justify-center rounded-lg border transition-colors cursor-pointer",
+                  activeAgentObj
+                    ? "border-primary/30 bg-card text-foreground shadow-[0_1px_2px_rgba(15,15,20,0.05)]"
+                    : "border-sidebar-border bg-card/70 text-muted-foreground hover:bg-card hover:text-foreground",
+                )}
+              >
+                <Bot className="size-4" />
+                {activeAgentObj ? (
+                  <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-frontier" />
+                ) : null}
+              </button>
+            ) : (
+              <div className="flex flex-col gap-1">
+                <span className="px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/75">
+                  Agent
+                </span>
+                <Select
+                  value={selectedAgentId}
+                  onValueChange={(nextId) => {
+                    setSelectedAgentId(nextId)
+                    setMobileMenuOpen(false)
+                  }}
+                >
+                  <SelectTrigger className="h-9 w-full rounded-xl border-sidebar-border bg-card px-2.5 text-xs font-medium shadow-[0_1px_1px_rgba(15,15,20,0.02)]">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Bot className="size-3.5 shrink-0 text-muted-foreground" />
+                      <SelectValue />
+                    </span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="all">
+                        All agents ({workspaceAgents.length})
+                      </SelectItem>
+                      {workspaceAgents.map((ag) => {
+                        const cnt = allRaces.filter((r) =>
+                          runMatchesAgent(r, ag.id, workspaceAgents),
+                        ).length
+                        return (
+                          <SelectItem key={ag.id} value={ag.id}>
+                            {ag.name}
+                            {cnt > 0 ? ` (${cnt})` : ""}
+                          </SelectItem>
+                        )
+                      })}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </div>
+            )
+          ) : null}
 
           <a
             href={buildWizardUrl(1, { fresh: true })}
@@ -599,6 +702,93 @@ export function App() {
           </div>
         </nav>
 
+        {/* Running Experiment Card in Sidebar (when an experiment is active) */}
+        {runningRace ? (
+          <div
+            className={cn(
+              "border-t border-sidebar-border py-2.5",
+              collapsed ? "flex justify-center px-2" : "px-3",
+            )}
+          >
+            <a
+              href={buildWizardUrl(3)}
+              onClick={(e) =>
+                handleSpaClick(e, buildWizardUrl(3), navigate, () =>
+                  setMobileMenuOpen(false),
+                )
+              }
+              title={
+                runningRace.status === "running"
+                  ? `Running: ${runningRace.datasetName} (${runningCompletedSlots}/${runningTotalSlots})`
+                  : `Awaiting judge: ${runningRace.datasetName}`
+              }
+              className={cn(
+                "block rounded-xl border transition-colors cursor-pointer",
+                runningRace.status === "running"
+                  ? "border-live-border bg-live-soft/60 hover:bg-live-soft"
+                  : "border-warning-border bg-warning-soft/60 hover:bg-warning-soft",
+                collapsed ? "flex size-9 items-center justify-center p-0" : "px-3 py-2.5",
+              )}
+            >
+              {collapsed ? (
+                <span
+                  className={cn(
+                    "size-2.5 rounded-full animate-pulse",
+                    runningRace.status === "running" ? "bg-live" : "bg-warning",
+                  )}
+                />
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5 text-[11px] font-semibold",
+                        runningRace.status === "running"
+                          ? "text-live"
+                          : "text-warning",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "size-1.5 rounded-full animate-pulse",
+                          runningRace.status === "running"
+                            ? "bg-live"
+                            : "bg-warning",
+                        )}
+                      />
+                      {runningRace.status === "running"
+                        ? "Experiment running"
+                        : "Awaiting judge"}
+                    </span>
+                    <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                      {runningCompletedSlots}/{runningTotalSlots}
+                    </span>
+                  </div>
+                  <div className="mt-1 truncate text-[11.5px] font-medium text-foreground">
+                    {runningRace.datasetName}
+                  </div>
+                  <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-card/80">
+                    <div
+                      className={cn(
+                        "h-full rounded-full transition-all duration-300",
+                        runningRace.status === "running"
+                          ? "bg-live"
+                          : "bg-warning",
+                      )}
+                      style={{
+                        width: `${Math.max(
+                          runningProgressPct,
+                          runningRace.status === "running" ? 8 : 100,
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </>
+              )}
+            </a>
+          </div>
+        ) : null}
+
         {/* Quiet Slack-style Presence Footer */}
         <div
           className={cn(
@@ -716,6 +906,20 @@ export function App() {
             >
               EvalRace
             </a>
+            {hasMultiAgents && activeAgentObj ? (
+              <>
+                <span className="hidden text-border sm:inline">/</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedAgentId("all")}
+                  title="Click to switch back to All agents"
+                  className="inline-flex max-w-[130px] items-center gap-1 rounded-md bg-sidebar px-1.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-accent cursor-pointer"
+                >
+                  <Bot className="size-3 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{activeAgentObj.name}</span>
+                </button>
+              </>
+            ) : null}
             <span className="hidden text-border sm:inline">/</span>
             {tab === "experiments" && (activeRunId || compareMode) ? (
               <>
@@ -763,6 +967,35 @@ export function App() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {runningRace ? (
+              <a
+                href={buildWizardUrl(3)}
+                onClick={(e) =>
+                  handleSpaClick(e, buildWizardUrl(3), navigate)
+                }
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-opacity hover:opacity-85 cursor-pointer",
+                  runningRace.status === "running"
+                    ? "border-live-border bg-live-soft text-live"
+                    : "border-warning-border bg-warning-soft text-warning",
+                )}
+                title={`View live experiment: ${runningRace.datasetName}`}
+              >
+                <span
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full animate-pulse",
+                    runningRace.status === "running" ? "bg-live" : "bg-warning",
+                  )}
+                />
+                <span>
+                  {runningRace.status === "running" ? "Running" : "Judging"}
+                </span>
+                <span className="hidden font-mono text-[11px] tabular-nums sm:inline">
+                  {runningCompletedSlots}/{runningTotalSlots}
+                </span>
+              </a>
+            ) : null}
+
             {pendingProposalCount > 0 ? (
               <a
                 href="/approvals"
@@ -805,6 +1038,9 @@ export function App() {
             <DecisionBriefStudio
               datasetItems={datasetItems}
               plans={plans ?? []}
+              agents={workspaceAgents}
+              selectedAgentId={selectedAgentId}
+              onSelectAgentId={setSelectedAgentId}
               pendingProposalCount={pendingProposalCount}
               activeRunId={activeRunId}
               tenantId={tenantSlug}
@@ -821,6 +1057,9 @@ export function App() {
               tenantId={tenantSlug}
               projectId={projectSlug}
               datasetItems={datasetItems}
+              agents={workspaceAgents}
+              selectedAgentId={selectedAgentId}
+              onSelectAgentId={setSelectedAgentId}
               selectedRunId={activeRunId}
               compareMode={compareMode}
               onSelectRunId={(id) => goStudio("experiments", { runId: id })}
@@ -852,6 +1091,8 @@ export function App() {
           ) : tab === "race" ? (
             <RaceStudio
               config={config}
+              datasetName={activeDatasetName}
+              selectedAgentId={selectedAgentId}
               datasetItems={datasetItems}
               activeRunId={activeRunId}
               onSelectRunId={(id) =>
@@ -889,6 +1130,9 @@ export function App() {
             <DatasetStudio
               datasetName={activeDatasetName}
               items={datasetItems}
+              agents={workspaceAgents}
+              selectedAgentId={selectedAgentId}
+              onOpenRun={(runId) => goStudio("experiments", { runId })}
             />
           ) : tab === "racers" ? (
             <RacersStudio
@@ -900,6 +1144,7 @@ export function App() {
           ) : (
             <SettingsStudio
               config={config}
+              agents={workspaceAgents}
               onOpenRace={(id) => goStudio("race", { runId: id })}
             />
           )}

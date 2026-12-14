@@ -277,6 +277,23 @@ export type AppliedPolicy = z.infer<typeof appliedPolicySchema>
 export const JUDGE_MODES = ["harness", "api"] as const
 export type JudgeMode = (typeof JUDGE_MODES)[number]
 
+export const agentTargetSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(400).default(""),
+  entrypoint: z.string().trim().max(300).optional(),
+  executionMode: z.enum(["adapter", "openrouter-direct"]).optional(),
+  adapterCommand: z.string().trim().max(500).optional(),
+  adapterCwd: z.string().trim().max(500).optional(),
+  systemPrompt: z.string().max(24_000).optional(),
+  datasetName: z.string().trim().min(1).max(120).optional(),
+  defaultProviderId: z.string().trim().max(80).optional(),
+  racerIds: z.array(z.string().trim().min(1)).max(24).optional(),
+  priority: z.enum(["critical", "high", "medium"]).optional(),
+})
+
+export type AgentTarget = z.infer<typeof agentTargetSchema>
+
 export const evalRaceConfigSchema = z.object({
   version: z.literal(1).default(1),
   tenantId: z.string().trim().min(1).max(80).default("local"),
@@ -303,6 +320,8 @@ export const evalRaceConfigSchema = z.object({
     .enum(["antigravity", "claude", "codex", "gemini", "mcp"])
     .default("antigravity"),
   activeDataset: z.string().trim().min(1).max(120).default("default"),
+  activeAgentId: z.string().trim().max(80).optional(),
+  agents: z.array(agentTargetSchema).max(40).default([]),
   appliedPolicy: appliedPolicySchema.nullable().optional(),
   safetyGates: safetyGateConfigSchema.prefault({}),
   racers: z.array(racerVariantSchema).default([]),
@@ -327,6 +346,9 @@ export type AdapterRequest = {
   prompt: string
   scenarioType: ScenarioType
   area: string
+  agentId?: string
+  agentName?: string
+  datasetName?: string
   metadata?: Record<string, unknown>
   variant: RacerVariant
   /** Resolved inference provider metadata (env var name only — never raw secrets). */
@@ -737,6 +759,8 @@ export type RaceRun = {
   stage: "qualifying" | "finalists" | "full"
   parentRunId: string | null
   datasetName: string
+  agentId?: string | null
+  agentName?: string | null
   status:
     | "running"
     | "awaiting_judge"

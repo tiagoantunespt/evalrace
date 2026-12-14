@@ -11,6 +11,7 @@ import { z } from "zod"
 import {
   ARTIFICIAL_ANALYSIS_INDEX_HINTS,
   CURATED_PRIORS_UPDATED_AT,
+  agentTargetSchema,
   appInventorySchema,
   approveProposal,
   buildEvolutionTimeline,
@@ -38,6 +39,7 @@ import {
   resolveConfiguredProviders,
   resolveProviderApiKey,
   resolveProviderForVariant,
+  resolveWorkspaceAgents,
   runStdioAdapter,
   sanitizeDatasetSlug,
   serializeDatasetItemMarkdown,
@@ -479,6 +481,8 @@ function createEvalRaceMcpServer(deps: McpDeps): McpServer {
       const recentRaces = deps.db.listRaceRuns(5).map((r) => ({
         id: r.id,
         stage: r.stage,
+        agentId: r.agentId ?? null,
+        agentName: r.agentName ?? null,
         status: r.status,
         judgeMode: r.judgeMode ?? (r.judgeModelId ? "api" : "harness"),
         pendingJudgeCount: r.pendingJudgeCount ?? 0,
@@ -508,6 +512,8 @@ function createEvalRaceMcpServer(deps: McpDeps): McpServer {
                 uiLinks,
                 governance: "human-in-the-loop (all config changes stage a proposal for UI approval)",
                 inspection,
+                agents: resolveWorkspaceAgents(config, inventory),
+                activeAgentId: config.activeAgentId ?? null,
                 inventory,
                 questionBuckets: {
                   proposed: proposedQuestions,
@@ -595,6 +601,8 @@ function createEvalRaceMcpServer(deps: McpDeps): McpServer {
         budgetCapUsd: z.number().min(0.05).max(500).optional(),
         defaultProviderId: z.string().trim().max(80).optional(),
         providers: z.array(modelProviderConfigSchema).max(20).optional(),
+        activeAgentId: z.string().trim().max(80).optional(),
+        agents: z.array(agentTargetSchema).max(40).optional(),
         judgeMode: z.enum(["harness", "api"]).optional(),
         judgeModelId: z.string().optional(),
         externalProviders: z.array(z.string()).default([]),
@@ -648,7 +656,7 @@ function createEvalRaceMcpServer(deps: McpDeps): McpServer {
       const source = args.harnessName || "MCP Harness"
       touchHarness(source)
       const targetFiles: string[] = []
-      if (args.onboarding || args.racers?.length || args.budgetCapUsd || args.adapterFile) {
+      if (args.onboarding || args.racers?.length || args.budgetCapUsd || args.adapterFile || args.agents?.length) {
         targetFiles.push(".evalrace/config.json")
       }
       if (args.inventory) {
@@ -879,6 +887,8 @@ function createEvalRaceMcpServer(deps: McpDeps): McpServer {
         activeDataset: z.string().optional(),
         defaultProviderId: z.string().trim().max(80).optional(),
         providers: z.array(modelProviderConfigSchema).max(20).optional(),
+        activeAgentId: z.string().trim().max(80).optional(),
+        agents: z.array(agentTargetSchema).max(40).optional(),
         judgeMode: z.enum(["harness", "api"]).optional(),
         judgeModelId: z.string().nullable().optional(),
         defaultBudgetUsd: z.number().min(0.05).max(500).optional(),
@@ -1192,6 +1202,7 @@ function createEvalRaceMcpServer(deps: McpDeps): McpServer {
         projectId: z.string().optional(),
         taskId: z.string().optional(),
         harnessName: z.string().optional(),
+        agentId: z.string().optional(),
         datasetName: z.string().optional(),
         stage: z.enum(["qualifying", "full"]).default("qualifying"),
         budgetUsd: z.number().min(0.05).max(500).optional(),
@@ -1205,6 +1216,7 @@ function createEvalRaceMcpServer(deps: McpDeps): McpServer {
       tenantId,
       projectId,
       harnessName,
+      agentId,
       datasetName,
       stage,
       budgetUsd,
@@ -1220,6 +1232,7 @@ function createEvalRaceMcpServer(deps: McpDeps): McpServer {
       const source = harnessName || "MCP Harness"
       touchHarness(source)
       const run = await deps.races.startRace({
+        agentId,
         datasetName,
         stage,
         budgetUsd,
@@ -1514,6 +1527,7 @@ function createEvalRaceMcpServer(deps: McpDeps): McpServer {
         projectId: z.string().optional(),
         taskId: z.string().optional(),
         harnessName: z.string().optional(),
+        agentId: z.string().optional(),
         datasetName: z.string().optional(),
         variantKey: z.string().optional(),
       },
@@ -1667,6 +1681,7 @@ function createEvalRaceMcpServer(deps: McpDeps): McpServer {
         tenantId: z.string().optional(),
         projectId: z.string().optional(),
         harnessName: z.string().optional(),
+        agentId: z.string().optional(),
         datasetName: z.string().optional(),
         smokeTestAdapter: z.boolean().default(false),
         smokePrompt: z.string().max(1_000).optional(),
@@ -1676,6 +1691,7 @@ function createEvalRaceMcpServer(deps: McpDeps): McpServer {
       tenantId,
       projectId,
       harnessName,
+      agentId,
       datasetName,
       smokeTestAdapter,
       smokePrompt,

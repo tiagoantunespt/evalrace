@@ -14,6 +14,7 @@ import type { PlanTier, RaceRun } from "@evalrace/core"
 import {
   buildRoutingCodeSnippet,
   computePlanTierRecommendations,
+  defaultPlanTiers,
 } from "@evalrace/core/plans"
 
 import {
@@ -56,7 +57,8 @@ export function PlanTierStudio({ activeRunId, onSelectRunId }: Props) {
   const selectedRace: RaceRun | null =
     races.find((r) => r.id === activeRunId) ?? races[0] ?? null
 
-  const [tab, setTab] = useState<PlanTab>("tiers")
+  const [tab, setTab] = useState<PlanTab>("simulator")
+  const [tabInitialized, setTabInitialized] = useState(false)
   const [draftTiers, setDraftTiers] = useState<PlanTier[]>([])
   const [dirty, setDirty] = useState(false)
   const [copiedCode, setCopiedCode] = useState(false)
@@ -75,8 +77,12 @@ export function PlanTierStudio({ activeRunId, onSelectRunId }: Props) {
   useEffect(() => {
     if (plansQuery.data?.tiers && !dirty) {
       setDraftTiers(plansQuery.data.tiers)
+      if (!tabInitialized) {
+        setTab(plansQuery.data.tiers.length > 0 ? "tiers" : "simulator")
+        setTabInitialized(true)
+      }
     }
-  }, [plansQuery.data?.tiers, dirty])
+  }, [plansQuery.data?.tiers, dirty, tabInitialized])
 
   const recommendations = useMemo(() => {
     if (!selectedRace) return []
@@ -123,9 +129,13 @@ export function PlanTierStudio({ activeRunId, onSelectRunId }: Props) {
   }
 
   const removeTier = (id: string) => {
-    if (draftTiers.length <= 1) return
     setDirty(true)
     setDraftTiers((prev) => prev.filter((t) => t.id !== id))
+  }
+
+  const loadStarterTemplate = () => {
+    setDirty(true)
+    setDraftTiers(defaultPlanTiers("general"))
   }
 
   const handleSave = () => {
@@ -209,6 +219,40 @@ export function PlanTierStudio({ activeRunId, onSelectRunId }: Props) {
 
       {/* TAB 1: PLAN TIER CARDS (FLAT HAIRLINE SECTIONS — NO NESTED BOXES) */}
       {tab === "tiers" ? (
+        draftTiers.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-4 rounded-3xl border border-dashed border-border bg-card/50 px-6 py-14 text-center">
+            <div className="flex flex-col gap-1.5 max-w-md">
+              <h3 className="font-display text-base font-semibold text-foreground">
+                No pricing tiers configured for this repository
+              </h3>
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
+                EvalRace won&apos;t invent fake subscription tiers. Use{" "}
+                <span className="font-medium text-foreground">
+                  Simulator &amp; Pareto
+                </span>{" "}
+                for pure model cost math, or add optional tiers below if you
+                want to model product margins.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <Button size="sm" onClick={() => setTab("simulator")}>
+                Open Simulator &amp; Pareto
+              </Button>
+              <Button size="sm" variant="outline" onClick={addTier}>
+                <Plus data-icon="inline-start" />
+                Add Tier
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={loadStarterTemplate}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                Load optional SaaS template
+              </Button>
+            </div>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
           {draftTiers.map((tier) => {
             const rec =
@@ -313,16 +357,14 @@ export function PlanTierStudio({ activeRunId, onSelectRunId }: Props) {
                         : `${currSymbol}${tier.monthlyPrice}/mo · AI budget $${monthlyAiBudgetUsd.toFixed(2)}`}
                     </span>
                   </div>
-                  {draftTiers.length > 1 ? (
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      onClick={() => removeTier(tier.id)}
-                      aria-label={`Remove ${tier.name}`}
-                    >
-                      <Trash2 className="size-3.5 text-muted-foreground" />
-                    </Button>
-                  ) : null}
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    onClick={() => removeTier(tier.id)}
+                    aria-label={`Remove ${tier.name}`}
+                  >
+                    <Trash2 className="size-3.5 text-muted-foreground" />
+                  </Button>
                 </div>
 
                 <div className="flex flex-1 flex-col gap-5 p-5">
@@ -614,6 +656,7 @@ export function PlanTierStudio({ activeRunId, onSelectRunId }: Props) {
             )
           })}
         </div>
+        )
       ) : null}
 
       {/* TAB 2: COST SIMULATOR & PARETO */}
@@ -676,7 +719,9 @@ export function PlanTierStudio({ activeRunId, onSelectRunId }: Props) {
           </div>
         ) : (
           <div className="rounded-3xl border border-dashed border-border py-14 text-center text-xs text-muted-foreground">
-            Run an evaluation first to generate a deployable routing policy.
+            {draftTiers.length === 0
+              ? "No pricing tiers configured. Use Simulator & Pareto for pure model cost math, or add optional tiers to generate a per-tier routing policy."
+              : "Run an evaluation first to generate a deployable routing policy."}
           </div>
         )
       ) : null}

@@ -23,10 +23,10 @@ test("Fresh repo boots blank (from scratch), supports Markdown dataset CRUD, and
       config: { projectName: string; racers: Array<{ id: string }> }
     }
     assert.equal(status.mcpUrl, "http://127.0.0.1:4399/mcp")
-    // Fresh repo starts genuinely blank — zero unapproved fake suites or racers
+    // Fresh repo starts genuinely blank — zero unapproved fake suites, racers, or pricing tiers
     assert.equal(status.datasets.length, 0)
     assert.equal(status.config.racers.length, 0)
-    assert.ok(status.plans.length >= 3)
+    assert.equal(status.plans.length, 0)
 
     // User/approved suite write creates Git-native Markdown files
     const putRes = await app.request("/api/datasets/my-suite", {
@@ -925,6 +925,31 @@ test("Evolution API tracks real git commits, busts adapter cache on code edits, 
       updatedTasks.tasks.find((t) => t.id === activeTask.id)?.status,
       "completed",
     )
+
+    // Opt-in: configure a plan tier before applying per-tier routing policy
+    const putPlansRes = await app.request("/api/plans", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tiers: [
+          {
+            id: "pro",
+            name: "Pro",
+            description: "Core paid tier",
+            currency: "USD",
+            monthlyPrice: 29,
+            vatRatePct: 0,
+            expectedQueriesPerMonth: 200,
+            targetAiCogsPct: 15,
+            minPassRate: 0.7,
+            maxP95LatencyMs: 60_000,
+            requireZeroDataRetention: false,
+            priorityScenarios: ["lookup"],
+          },
+        ],
+      }),
+    })
+    assert.equal(putPlansRes.status, 200)
 
     const applyRecRes = await app.request(
       `/api/races/${encodeURIComponent(run2.id)}/apply-recommendation`,

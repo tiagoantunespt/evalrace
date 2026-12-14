@@ -10,9 +10,9 @@ import {
   serializeDatasetItemMarkdown,
   upsertGlobalRubricJudgeConfig,
 } from "./markdown-suite.js"
-import { defaultPlanTiers } from "./plans.js"
 import { PROVIDER_PRESETS } from "./providers.js"
 import {
+  agentTargetSchema,
   appInventorySchema,
   configProposalSchema,
   datasetItemSchema,
@@ -21,6 +21,7 @@ import {
   modelProviderConfigSchema,
   planTierSchema,
   racerVariantSchema,
+  type AgentTarget,
   type AppInventory,
   type ConfigProposal,
   type DatasetItem,
@@ -927,12 +928,15 @@ export function writeDatasetItemMarkdown(
   return parsed
 }
 
-/** Loads `.evalrace/plans.json`, seeding domain-appropriate defaults if missing. */
+/**
+ * Loads `.evalrace/plans.json` if present.
+ * Returns `[]` when no pricing tiers have been configured for the repo
+ * (never fabricates fake SaaS tiers as if the product already had them).
+ */
 export function loadPlanTiers(repoPath: string): PlanTier[] {
   const file = plansFilePath(repoPath)
   if (!fs.existsSync(file)) {
-    const cfg = loadWorkspaceConfig(repoPath)
-    return defaultPlanTiers(cfg.domain)
+    return []
   }
   const raw = JSON.parse(fs.readFileSync(file, "utf8")) as unknown
   const arr = Array.isArray(raw)
@@ -1014,11 +1018,35 @@ export function saveGlobalRubric(repoPath: string, markdown: string): string {
   return normalized
 }
 
-/** Ensures `.evalrace/plans.json` and `.evalrace/rubric.md` exist on disk. */
-export function ensureWorkspaceFiles(repoPath: string): void {
-  if (!fs.existsSync(plansFilePath(repoPath))) {
-    savePlanTiers(repoPath, loadPlanTiers(repoPath))
+/**
+ * Resolves the active list of agents for a repository.
+ * - Returns explicit `config.agents` when configured.
+ * - Otherwise, if `.evalrace/inventory.json` discovered 2+ AI features/agents,
+ *   synthesizes clean AgentTarget entries automatically so multi-agent repos get
+ *   native scoping with zero manual setup.
+ * - Single-agent repos without explicit `config.agents` return `[]` to keep the UI calm.
+ */
+export function resolveWorkspaceAgents(
+  config: Pick<EvalRaceConfig, "agents">,
+  inventory: AppInventory | null,
+): AgentTarget[] {
+  if (config.agents && config.agents.length > 0) {
+    return config.agents
   }
+  if (inventory?.aiFeatures && inventory.aiFeatures.length >= 2) {
+    return inventory.aiFeatures.map((f) => ({
+      id: f.id,
+      name: f.name,
+      description: f.description,
+      entrypoint: f.entrypoint,
+      priority: f.priority,
+    }))
+  }
+  return []
+}
+
+/** Ensures `.evalrace/rubric.md` exists on disk (plans.json is opt-in only). */
+export function ensureWorkspaceFiles(repoPath: string): void {
   if (!fs.existsSync(rubricFilePath(repoPath))) {
     saveGlobalRubric(repoPath, loadGlobalRubric(repoPath))
   }
@@ -1207,6 +1235,16 @@ export function approveProposal(
         ...(typeof ob.verifierCommand === "string"
           ? { verifierCommand: ob.verifierCommand }
           : {}),
+        ...(Array.isArray(p.agents) && p.agents.length > 0
+          ? {
+              agents: p.agents.map((ag) => agentTargetSchema.parse(ag)),
+              ...(typeof p.activeAgentId === "string" && p.activeAgentId.trim()
+                ? { activeAgentId: p.activeAgentId.trim() }
+                : {}),
+            }
+          : typeof p.activeAgentId === "string" && p.activeAgentId.trim()
+            ? { activeAgentId: p.activeAgentId.trim() }
+            : {}),
         ...(Array.isArray(p.providers) && p.providers.length > 0
           ? {
               providers: p.providers.map((pr) =>

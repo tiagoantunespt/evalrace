@@ -12,11 +12,13 @@ import {
   fetchOpenRouterCatalog,
   finalizeItemGrade,
   getItemValidationStatus,
+  loadAppInventory,
   loadDatasetItems,
   loadWorkspaceConfig,
   readRepoEnvSecret,
   resolveProviderApiKey,
   resolveProviderForVariant,
+  resolveWorkspaceAgents,
   runBinaryLlmJudge,
   runCustomVerifier,
   runProviderDirectChat,
@@ -39,6 +41,7 @@ import type { EvalRaceDatabase } from "./db.js"
 import type { EvalRaceEventBus } from "./event-bus.js"
 
 export type StartRaceOptions = {
+  agentId?: string
   datasetName?: string
   stage?: "qualifying" | "finalists" | "full"
   parentRunId?: string | null
@@ -55,6 +58,7 @@ export type StartRaceOptions = {
 }
 
 function buildResponseCacheKey(input: {
+  agentId?: string | null
   executionMode: string
   adapterCommand?: string
   gitCommit?: string | null
@@ -71,6 +75,7 @@ function buildResponseCacheKey(input: {
     .createHash("sha256")
     .update(
       JSON.stringify({
+        agentId: input.agentId ?? "",
         executionMode: input.executionMode,
         adapterCommand: input.adapterCommand ?? "",
         // In real-agent adapter mode, bust the response cache whenever repo code changes
@@ -127,8 +132,29 @@ export class RaceEngine {
   }
 
   async startRace(options: StartRaceOptions = {}): Promise<RaceRun> {
-    const config = loadWorkspaceConfig(this.repoPath)
-    const datasetName = options.datasetName || config.activeDataset
+    const baseConfig = loadWorkspaceConfig(this.repoPath)
+    const inventory = loadAppInventory(this.repoPath)
+    const workspaceAgents = resolveWorkspaceAgents(baseConfig, inventory)
+    const requestedAgentId = options.agentId ?? baseConfig.activeAgentId
+    const targetAgent =
+      requestedAgentId && requestedAgentId !== "all"
+        ? (workspaceAgents.find((a) => a.id === requestedAgentId) ?? null)
+        : null
+
+    const config: EvalRaceConfig = targetAgent
+      ? {
+          ...baseConfig,
+          executionMode: targetAgent.executionMode ?? baseConfig.executionMode,
+          adapterCommand: targetAgent.adapterCommand ?? baseConfig.adapterCommand,
+          adapterCwd: targetAgent.adapterCwd ?? baseConfig.adapterCwd,
+          systemPrompt: targetAgent.systemPrompt ?? baseConfig.systemPrompt,
+          defaultProviderId:
+            targetAgent.defaultProviderId ?? baseConfig.defaultProviderId,
+        }
+      : baseConfig
+
+    const datasetName =
+      options.datasetName || targetAgent?.datasetName || config.activeDataset
     const allItems = loadDatasetItems(this.repoPath, datasetName)
     if (allItems.length === 0) {
       throw new Error(`Dataset "${datasetName}" has no items. Add or approve prompts first.`)
@@ -155,9 +181,15 @@ export class RaceEngine {
     }
 
     const enabledVariants = config.racers.filter((r) => r.enabled)
+    const agentScopedVariants =
+      targetAgent?.racerIds && targetAgent.racerIds.length > 0
+        ? enabledVariants.filter((r) => targetAgent.racerIds?.includes(r.id))
+        : []
     const selectedVariants: RacerVariant[] = options.variantIds?.length
       ? config.racers.filter((r) => options.variantIds?.includes(r.id))
-      : enabledVariants
+      : agentScopedVariants.length > 0
+        ? agentScopedVariants
+        : enabledVariants
 
     if (selectedVariants.length === 0) {
       throw new Error("Select at least one enabled racer variant before starting a race.")
@@ -241,6 +273,8 @@ export class RaceEngine {
       stage,
       parentRunId: options.parentRunId ?? null,
       datasetName,
+      agentId: targetAgent?.id ?? null,
+      agentName: targetAgent?.name ?? null,
       status: "running",
       createdAt: new Date().toISOString(),
       finishedAt: null,
@@ -325,6 +359,7 @@ export class RaceEngine {
     }
 
     return this.startRace({
+      agentId: parent.agentId ?? undefined,
       datasetName: parent.datasetName,
       stage: "finalists",
       parentRunId,
@@ -696,6 +731,7 @@ export class RaceEngine {
 
         const variantProvider = resolveProviderForVariant(config, variant)
         const cacheKey = buildResponseCacheKey({
+          agentId: run.agentId ?? null,
           executionMode: config.executionMode,
           adapterCommand: config.adapterCommand,
           gitCommit: run.reproducibility?.gitCommit ?? null,
@@ -745,6 +781,9 @@ export class RaceEngine {
                   prompt: item.prompt,
                   scenarioType: item.scenarioType,
                   area: item.area,
+                  ...(run.agentId ? { agentId: run.agentId } : {}),
+                  ...(run.agentName ? { agentName: run.agentName } : {}),
+                  datasetName: run.datasetName,
                   metadata: item.metadata,
                   variant,
                   provider: variantProvider,

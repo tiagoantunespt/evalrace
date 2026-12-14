@@ -191,6 +191,13 @@ export function LiveRaceFeed({
 
   const isRunning = activeRace?.status === "running"
   const isAwaitingJudge = activeRace?.status === "awaiting_judge"
+  const totalSlots = activeRace?.results.length ?? 0
+  const completedSlots =
+    activeRace?.results.filter(
+      (r) => r.status !== "queued" && r.status !== "running",
+    ).length ?? 0
+  const progressPct =
+    totalSlots > 0 ? Math.round((completedSlots / totalSlots) * 100) : 0
 
   return (
     <aside
@@ -238,6 +245,102 @@ export function LiveRaceFeed({
         ) : null}
       </div>
 
+      {/* Persistent Live Running Experiment Status Card */}
+      {activeRace && (isRunning || isAwaitingJudge) ? (
+        <div
+          className={cn(
+            "shrink-0 border-b px-3.5 py-3",
+            isRunning
+              ? "border-live-border/75 bg-live-soft/50"
+              : "border-warning-border/80 bg-warning-soft/50",
+          )}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 text-[11px] font-semibold",
+                isRunning ? "text-live" : "text-warning",
+              )}
+            >
+              {isRunning ? (
+                <Activity className="size-3.5 race-live-pulse animate-pulse" />
+              ) : (
+                <Scale className="size-3.5 animate-pulse" />
+              )}
+              <span>
+                {isRunning ? "Experiment running" : "Awaiting harness judge"}
+              </span>
+            </span>
+            <span className="rounded-md bg-card/85 px-1.5 py-0.5 font-mono text-[10px] font-medium text-foreground">
+              {activeRace.stage}
+            </span>
+          </div>
+
+          <div className="mt-1.5 flex items-center justify-between gap-2 font-mono text-[10.5px] text-muted-foreground">
+            <span className="truncate text-foreground/90">
+              {activeRace.datasetName}
+            </span>
+            <span className="shrink-0 tabular-nums">
+              {completedSlots}/{totalSlots} ({progressPct}%)
+            </span>
+          </div>
+
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-card/80">
+            <div
+              className={cn(
+                "h-full rounded-full transition-all duration-300",
+                isRunning ? "bg-live" : "bg-warning",
+              )}
+              style={{ width: `${Math.max(progressPct, isRunning ? 6 : 100)}%` }}
+            />
+          </div>
+
+          <div className="mt-1.5 flex items-center justify-between font-mono text-[10px] text-muted-foreground tabular-nums">
+            <span>{activeRace.variants.length} models</span>
+            <span>
+              {formatUsd(activeRace.spentUsd)} /{" "}
+              {formatUsd(activeRace.budgetUsd)}
+            </span>
+          </div>
+
+          {isRunning && activeLaneEntries.length > 0 ? (
+            <div className="mt-2.5 flex flex-col gap-1 border-t border-live-border/40 pt-2">
+              <div className="text-[10px] font-medium text-live/90">
+                In flight ({activeLaneEntries.length})
+              </div>
+              {activeLaneEntries.slice(0, 3).map((act) => (
+                <button
+                  key={`${act.variantId}-${act.itemId}`}
+                  type="button"
+                  onClick={() => onInspect(null, act.variantId, act.itemId)}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-card/85 px-2.5 py-1.5 text-left font-mono text-[10.5px] transition-colors hover:bg-card cursor-pointer"
+                >
+                  <span className="truncate font-medium text-foreground">
+                    {variantNameById.get(act.variantId) ?? act.variantId}
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-live">
+                    {act.toolName ? (
+                      <>
+                        <Wrench className="size-2.5" />
+                        {act.toolName}
+                      </>
+                    ) : (
+                      act.itemId
+                    )}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : isAwaitingJudge ? (
+            <p className="mt-2 text-[10.5px] leading-relaxed text-muted-foreground">
+              {activeRace.pendingJudgeCount ?? 0} answer
+              {(activeRace.pendingJudgeCount ?? 0) === 1 ? "" : "s"} pending
+              blind scoring from your harness.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* Filter Segmented Strip */}
       <div className="shrink-0 border-b border-border/75 bg-sidebar/35 px-3 py-2">
         <div className="grid grid-cols-3 gap-0.5 rounded-lg border border-border bg-sidebar p-0.5 text-[11px]">
@@ -264,53 +367,6 @@ export function LiveRaceFeed({
           ))}
         </div>
       </div>
-
-      {/* In-Flight Active Lane Banner (when live) */}
-      {activeLaneEntries.length > 0 ? (
-        <div className="shrink-0 border-b border-live-border/70 bg-live-soft/45 px-3.5 py-2.5">
-          <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-live">
-            <Activity className="size-3 race-live-pulse animate-pulse" />
-            <span>In flight right now ({activeLaneEntries.length})</span>
-          </div>
-          <div className="mt-1.5 flex flex-col gap-1">
-            {activeLaneEntries.slice(0, 3).map((act) => (
-              <button
-                key={`${act.variantId}-${act.itemId}`}
-                type="button"
-                onClick={() => onInspect(null, act.variantId, act.itemId)}
-                className="flex items-center justify-between gap-2 rounded-lg bg-card/85 px-2.5 py-1.5 text-left font-mono text-[10.5px] transition-colors hover:bg-card cursor-pointer"
-              >
-                <span className="truncate font-medium text-foreground">
-                  {variantNameById.get(act.variantId) ?? act.variantId}
-                </span>
-                <span className="inline-flex shrink-0 items-center gap-1 text-live">
-                  {act.toolName ? (
-                    <>
-                      <Wrench className="size-2.5" />
-                      {act.toolName}
-                    </>
-                  ) : (
-                    act.itemId
-                  )}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : isAwaitingJudge && activeRace ? (
-        <div className="shrink-0 border-b border-warning-border/80 bg-warning-soft/50 px-3.5 py-2.5">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-warning">
-            <Scale className="size-3.5" />
-            <span>
-              Awaiting harness judge ({activeRace.pendingJudgeCount ?? 0} pending)
-            </span>
-          </div>
-          <p className="mt-1 text-[10.5px] leading-relaxed text-muted-foreground">
-            Your coding harness is blind-scoring answers via MCP. Results update
-            here automatically.
-          </p>
-        </div>
-      ) : null}
 
       {/* Chronological Event Stream */}
       <div className="flex-1 overflow-y-auto">

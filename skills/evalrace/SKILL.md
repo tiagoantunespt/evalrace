@@ -62,8 +62,9 @@ Never assume the project uses OpenRouter! Inspect the repo and `inspection.detec
 - **Which models are currently used** (`currentModels`: `modelId`, `usedBy`, `notes`).
 - **Which prompts and agent workflows exist** (linked in each feature's `promptLocation`, `entrypoint`, and `tools`).
 - **Which operations are most important to users** (`criticalUserOperations`: plain-language list of core jobs users rely on).
-- **What subscription / pricing tiers offer** (`plans`: monthly price, currency, VAT, expected usage, privacy/ZDR requirements).
+- **Subscription / pricing tiers (only if the product actually has them):** Only pass `plans` in `evalrace_propose_plan` or `evalrace_configure_plans` when real pricing/subscription tiers exist in the codebase or the user explicitly asks to model hypothetical tiers. If the repository has no pricing tiers, **omit `plans`** so EvalRace focuses on pure model quality & cost math instead of fabricating fake tiers.
 - **Where model quality, latency, or cost could be improved** (`improvementOpportunities`: concrete `quality` | `latency` | `cost` | `safety` opportunities with estimated impact).
+- **Multi-Agent Repositories (`agents[]`):** If the repository has **2 or more distinct AI agents/workflows**, populate `agents[]` in `evalrace_propose_plan` (each with `id`, `name`, `description`, `entrypoint`, optional per-agent `adapterCommand` / `datasetName` / `racerIds`). EvalRace automatically unlocks the sidebar Agent Switcher, Overview fleet summary, and per-agent race scoping — and passes `request.agentId` + `request.datasetName` to your adapter. For single-agent repos, omit `agents`.
 
 **C. Code-Driven Eval Selection & Optional User Interview:**
 Analyze the actual codebase — system prompts, tool schemas, retrieval/DB queries, guardrails, error handlers, business rules, schemas/validators, and recent git history/bug fixes — to identify **which evals will uncover the highest-impact quality, cost, latency, or safety issues** for this specific project (never generic toy prompts).

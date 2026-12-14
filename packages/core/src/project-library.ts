@@ -13,6 +13,7 @@ import {
   resolveConfiguredProviders,
 } from "./providers.js"
 import type {
+  AgentTarget,
   AppInventory,
   DatasetItem,
   EvalRaceConfig,
@@ -139,6 +140,8 @@ export type EvalPropertiesFile = {
   domain: string
   executionMode: "adapter" | "openrouter-direct"
   activeSuite: string
+  activeAgentId?: string
+  agents?: AgentTarget[]
   defaultProviderId: string
   providers: ModelProviderConfig[]
   judgeMode: JudgeMode
@@ -304,6 +307,10 @@ export function buildEvalPropertiesFile(input: {
     domain: config.domain,
     executionMode: config.executionMode,
     activeSuite: config.activeDataset,
+    ...(config.activeAgentId ? { activeAgentId: config.activeAgentId } : {}),
+    ...(config.agents && config.agents.length > 0
+      ? { agents: config.agents }
+      : {}),
     defaultProviderId: activeProviderId,
     providers: configuredProviders,
     judgeMode: config.judgeMode ?? "harness",
@@ -377,6 +384,10 @@ function importIdeEditsFromEvalProperties(
         : {}),
       ...(typeof parsed.activeSuite === "string" && parsed.activeSuite.trim()
         ? { activeDataset: sanitizeDatasetSlug(parsed.activeSuite) }
+        : {}),
+      ...(Array.isArray(parsed.agents) ? { agents: parsed.agents } : {}),
+      ...(typeof parsed.activeAgentId === "string"
+        ? { activeAgentId: parsed.activeAgentId.trim() || undefined }
         : {}),
       ...(Array.isArray(parsed.providers) && parsed.providers.length > 0
         ? { providers: parsed.providers }

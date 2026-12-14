@@ -53,6 +53,8 @@ import { cn, formatMs, formatPct, formatUsd } from "@/lib/utils"
 
 export function RaceStudio({
   config,
+  datasetName,
+  selectedAgentId,
   datasetItems,
   activeRunId,
   onSelectRunId,
@@ -64,6 +66,8 @@ export function RaceStudio({
   onOpenPlanStudio,
 }: {
   config: ClientEvalRaceConfig
+  datasetName?: string
+  selectedAgentId?: string
   datasetItems: DatasetItem[]
   activeRunId: string | null
   onSelectRunId: (id: string | null) => void
@@ -169,7 +173,10 @@ export function RaceStudio({
   const handleStart = () => {
     const parsedBudget = Number(budgetUsd)
     startRace.mutate({
-      datasetName: config.activeDataset,
+      ...(selectedAgentId && selectedAgentId !== "all"
+        ? { agentId: selectedAgentId }
+        : {}),
+      datasetName: datasetName || config.activeDataset,
       stage,
       trials,
       budgetUsd:

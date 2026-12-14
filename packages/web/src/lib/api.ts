@@ -1,4 +1,5 @@
 import type {
+  AgentTarget,
   AppInventory,
   AppliedPolicy,
   ConfigProposal,
@@ -48,6 +49,7 @@ export type WorkspaceStatusResponse = {
   mcpUrl: string
   inspection: RepoInspection
   inventory: AppInventory | null
+  agents: AgentTarget[]
   config: ClientEvalRaceConfig
   harnesses: DetectedHarness[]
   datasets: DatasetSummary[]
@@ -196,6 +198,7 @@ export const evalRaceApi = {
     requestJson<{ race: RaceRun }>(`/api/races/${encodeURIComponent(id)}`),
 
   startRace: (input: {
+    agentId?: string
     datasetName?: string
     stage?: "qualifying" | "full"
     trials?: number
