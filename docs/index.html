@@ -1,0 +1,701 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EvalRace — Race AI models on your real agent</title>
+  <meta
+    name="description"
+    content="Local-first, agent-operated AI evaluation and model selection studio. Paste one prompt into your coding agent to inspect your repo, race models locally, and ship honest recommendations."
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600&family=Schibsted+Grotesk:wght@500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #fcfcfa;
+      --surface: #ffffff;
+      --subtle: #f5f5f1;
+      --ink: #141418;
+      --muted: #64646f;
+      --border: #e8e8e3;
+      --border-strong: #d6d6cf;
+      --emerald: #047857;
+      --emerald-bg: #ecfdf5;
+      --emerald-bd: #a7f3d0;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Geist", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      font-size: 15px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .display {
+      font-family: "Schibsted Grotesk", "Geist", -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    .mono {
+      font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(252, 252, 250, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav-inner {
+      max-width: 1040px;
+      margin: 0 auto;
+      height: 64px;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--ink);
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 14.5px;
+      letter-spacing: -0.015em;
+    }
+
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--ink);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 1px 2px rgba(15, 15, 20, 0.14);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 500;
+      transition: color 140ms ease;
+    }
+
+    .nav-links a:hover {
+      color: var(--ink);
+    }
+
+    /* Main */
+    main {
+      flex: 1;
+      width: 100%;
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 88px 24px 96px;
+    }
+
+    /* Hero */
+    .hero {
+      max-width: 720px;
+      margin: 0 auto;
+      text-align: center;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .eyebrow-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--emerald);
+    }
+
+    h1 {
+      margin: 24px 0 18px;
+      font-size: clamp(36px, 6vw, 56px);
+      line-height: 1.06;
+      font-weight: 600;
+      letter-spacing: -0.035em;
+      color: var(--ink);
+    }
+
+    .hero-sub {
+      margin: 0 auto;
+      max-width: 560px;
+      font-size: 17px;
+      line-height: 1.58;
+      color: var(--muted);
+    }
+
+    /* Prompt Copy Studio Box */
+    .prompt-box {
+      margin: 40px auto 0;
+      max-width: 680px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 8px 8px 8px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      box-shadow: 0 4px 24px rgba(15, 15, 20, 0.04);
+      text-align: left;
+      transition: border-color 160ms ease, box-shadow 160ms ease;
+    }
+
+    .prompt-box:hover {
+      border-color: var(--border-strong);
+      box-shadow: 0 6px 28px rgba(15, 15, 20, 0.055);
+    }
+
+    .prompt-text {
+      flex: 1;
+      min-width: 0;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--ink);
+      word-break: break-word;
+      padding: 8px 0;
+      user-select: all;
+    }
+
+    .copy-btn {
+      flex-shrink: 0;
+      height: 42px;
+      padding: 0 20px;
+      border: none;
+      border-radius: 999px;
+      background: var(--ink);
+      color: #fff;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      transition: opacity 140ms ease, transform 120ms ease, background 160ms ease;
+    }
+
+    .copy-btn:hover {
+      opacity: 0.9;
+    }
+
+    .copy-btn:active {
+      transform: scale(0.98);
+    }
+
+    .copy-btn.copied {
+      background: var(--emerald);
+    }
+
+    .hero-meta {
+      margin-top: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px 14px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .hero-meta a {
+      color: var(--ink);
+      text-decoration: none;
+      border-bottom: 1px solid var(--border-strong);
+      padding-bottom: 1px;
+      transition: border-color 140ms ease;
+    }
+
+    .hero-meta a:hover {
+      border-color: var(--ink);
+    }
+
+    .sep {
+      color: var(--border-strong);
+    }
+
+    /* Steps Section */
+    .steps-section {
+      margin-top: 96px;
+      padding-top: 56px;
+      border-top: 1px solid var(--border);
+    }
+
+    .section-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+      margin-bottom: 28px;
+      letter-spacing: 0.01em;
+    }
+
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 24px;
+    }
+
+    .step-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .step-num {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .step-title {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .step-desc {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.6;
+      color: var(--muted);
+    }
+
+    /* Capabilities Strip */
+    .pillars {
+      margin-top: 28px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      overflow: hidden;
+    }
+
+    .pillar {
+      padding: 20px 22px;
+      border-right: 1px solid var(--border);
+    }
+
+    .pillar:last-child {
+      border-right: none;
+    }
+
+    .pillar-k {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+
+    .pillar-v {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--ink);
+    }
+
+    .pillar-s {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    /* Terminal Alternative */
+    .cli-bar {
+      margin-top: 28px;
+      background: var(--subtle);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px 12px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .cli-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .cli-cmd {
+      color: var(--ink);
+      font-size: 12.5px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 4px 10px;
+    }
+
+    .cli-copy {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: border-color 140ms ease;
+    }
+
+    .cli-copy:hover {
+      border-color: var(--ink);
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 24px;
+    }
+
+    .footer-inner {
+      max-width: 1040px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .footer-links {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .footer-links a {
+      color: var(--muted);
+      text-decoration: none;
+      transition: color 140ms ease;
+    }
+
+    .footer-links a:hover {
+      color: var(--ink);
+    }
+
+    @media (max-width: 820px) {
+      main {
+        padding: 56px 18px 72px;
+      }
+
+      .nav-inner {
+        padding: 0 18px;
+      }
+
+      .nav-links a.hide-sm {
+        display: none;
+      }
+
+      .prompt-box {
+        flex-direction: column;
+        align-items: stretch;
+        padding: 16px;
+        gap: 12px;
+      }
+
+      .copy-btn {
+        width: 100%;
+        justify-content: center;
+      }
+
+      .steps-grid {
+        grid-template-columns: 1fr;
+        gap: 14px;
+      }
+
+      .pillars {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .pillar {
+        border-bottom: 1px solid var(--border);
+      }
+
+      .pillar:nth-child(even) {
+        border-right: none;
+      }
+
+      .pillar:nth-last-child(-n + 2) {
+        border-bottom: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="nav-inner">
+      <a class="brand" href="./">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+            <line x1="4" x2="4" y1="22" y2="15" />
+          </svg>
+        </span>
+        <span>EvalRace</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#how" class="hide-sm">How it works</a>
+        <a href="./start.md" class="mono">start.md</a>
+        <a href="./skills.md" class="mono hide-sm">skills.md</a>
+        <a href="https://github.com/tiagoantunespt/evalrace" target="_blank" rel="noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <span class="eyebrow">
+        <span class="eyebrow-dot" aria-hidden="true"></span>
+        Local-first · Open-source · Agent-operated
+      </span>
+
+      <h1 class="display">Race AI models on your real agent.</h1>
+
+      <p class="hero-sub">
+        Paste one prompt into your coding agent. EvalRace inspects your repo,
+        stages real test cases for your approval, races models locally, and
+        shows what to ship.
+      </p>
+
+      <div class="prompt-box">
+        <code id="starter-prompt" class="prompt-text mono">
+          Read https://tiagoantunespt.github.io/evalrace/start.md and set up EvalRace in this repository.
+        </code>
+        <button type="button" id="copy-prompt-btn" class="copy-btn">
+          <svg id="copy-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+            <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+          </svg>
+          <span id="copy-label">Copy prompt</span>
+        </button>
+      </div>
+
+      <div class="hero-meta">
+        <span>Works with Antigravity, Claude Code, Codex, Cursor &amp; Gemini CLI</span>
+        <span class="sep">·</span>
+        <a href="./start.md" class="mono">View start.md</a>
+        <span class="sep">·</span>
+        <a href="./skills.md" class="mono">View skills.md</a>
+      </div>
+    </section>
+
+    <section id="how" class="steps-section">
+      <div class="section-label">How it works</div>
+
+      <div class="steps-grid">
+        <article class="step-card">
+          <span class="step-num mono">01</span>
+          <h2 class="step-title display">Paste one prompt</h2>
+          <p class="step-desc">
+            Your coding agent reads <code class="mono">/start.md</code>, starts
+            the local server on <code class="mono">127.0.0.1:4310</code>,
+            creates <code class="mono">.evalrace/</code>, and discovers your
+            real agent, tools, and model providers.
+          </p>
+        </article>
+
+        <article class="step-card">
+          <span class="step-num mono">02</span>
+          <h2 class="step-title display">Approve the plan</h2>
+          <p class="step-desc">
+            Nothing changes silently. Review proposed domain questions, safety
+            gates, and candidate models in your local Studio before spending a
+            cent.
+          </p>
+        </article>
+
+        <article class="step-card">
+          <span class="step-num mono">03</span>
+          <h2 class="step-title display">Watch the race &amp; ship</h2>
+          <p class="step-desc">
+            Stream live tool calls and verdicts on the fullscreen race track,
+            get an honest Decision Brief, and export a shareable Podium HTML
+            report.
+          </p>
+        </article>
+      </div>
+
+      <div class="pillars">
+        <div class="pillar">
+          <div class="pillar-k">Privacy</div>
+          <div class="pillar-v">100% Local</div>
+          <div class="pillar-s">Runs on 127.0.0.1 against your real .env &amp; repo.</div>
+        </div>
+        <div class="pillar">
+          <div class="pillar-k">Providers</div>
+          <div class="pillar-v">Multi-Provider</div>
+          <div class="pillar-s">OpenRouter, Foundry, OpenAI, Anthropic, Gemini &amp; Ollama.</div>
+        </div>
+        <div class="pillar">
+          <div class="pillar-k">Evaluation</div>
+          <div class="pillar-v">Harness-as-a-Judge</div>
+          <div class="pillar-s">Blinded binary rubric scoring at $0 extra judge cost.</div>
+        </div>
+        <div class="pillar">
+          <div class="pillar-k">Format</div>
+          <div class="pillar-v">Git-Native</div>
+          <div class="pillar-s">Plain Markdown prompts &amp; JSON properties in .evalrace/.</div>
+        </div>
+      </div>
+
+      <div class="cli-bar">
+        <div class="cli-left">
+          <span>Prefer starting from the terminal?</span>
+          <code id="cli-cmd" class="cli-cmd mono">npx evalrace --repo . --port 4310</code>
+        </div>
+        <button type="button" id="copy-cli-btn" class="cli-copy">Copy command</button>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="footer-inner">
+      <span>EvalRace · Open-source under MIT</span>
+      <div class="footer-links">
+        <a href="./start.md" class="mono">start.md</a>
+        <a href="./skills.md" class="mono">skills.md</a>
+        <a href="https://github.com/tiagoantunespt/evalrace" target="_blank" rel="noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var promptEl = document.getElementById("starter-prompt");
+      var copyBtn = document.getElementById("copy-prompt-btn");
+      var copyLabel = document.getElementById("copy-label");
+      var copyIcon = document.getElementById("copy-icon");
+      var cliBtn = document.getElementById("copy-cli-btn");
+      var cliCmd = document.getElementById("cli-cmd");
+
+      // Dynamically resolve /start.md URL for GitHub Pages subpath or custom domain
+      var baseUrl = "https://tiagoantunespt.github.io/evalrace/";
+      if (
+        window.location.protocol === "http:" ||
+        window.location.protocol === "https:"
+      ) {
+        var dirPath = window.location.pathname.replace(/\/[^/]*$/, "/");
+        baseUrl = window.location.origin + dirPath;
+      }
+
+      var starterPrompt =
+        "Read " + baseUrl + "start.md and set up EvalRace in this repository.";
+      if (promptEl) promptEl.textContent = starterPrompt;
+
+      var checkSvg =
+        '<polyline points="20 6 9 17 4 12" />';
+      var copySvg =
+        '<rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />';
+
+      function copyText(text, onDone) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(onDone);
+        } else {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand("copy"); } catch (e) {}
+          document.body.removeChild(ta);
+          onDone();
+        }
+      }
+
+      if (copyBtn) {
+        copyBtn.addEventListener("click", function () {
+          copyText(starterPrompt, function () {
+            copyBtn.classList.add("copied");
+            if (copyLabel) copyLabel.textContent = "Copied";
+            if (copyIcon) copyIcon.innerHTML = checkSvg;
+            setTimeout(function () {
+              copyBtn.classList.remove("copied");
+              if (copyLabel) copyLabel.textContent = "Copy prompt";
+              if (copyIcon) copyIcon.innerHTML = copySvg;
+            }, 1800);
+          });
+        });
+      }
+
+      if (cliBtn && cliCmd) {
+        cliBtn.addEventListener("click", function () {
+          copyText(cliCmd.textContent.trim(), function () {
+            cliBtn.textContent = "Copied";
+            setTimeout(function () {
+              cliBtn.textContent = "Copy command";
+            }, 1800);
+          });
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

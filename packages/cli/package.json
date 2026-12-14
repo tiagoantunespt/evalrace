@@ -1,0 +1,46 @@
+{
+  "name": "evalrace",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "description": "Open-source local-first AI agent evaluation and model selection studio with MCP harness onboarding and live model races.",
+  "bin": {
+    "evalrace": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "web-dist"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [
+    "ai-evals",
+    "llm-evaluation",
+    "agents",
+    "mcp",
+    "openrouter",
+    "microsoft-foundry",
+    "cli"
+  ],
+  "homepage": "https://github.com/tiagoantunespt/evalrace#readme",
+  "bugs": {
+    "url": "https://github.com/tiagoantunespt/evalrace/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tiagoantunespt/evalrace.git",
+    "directory": "packages/cli"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-web-dist.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@evalrace/core": "*",
+    "@evalrace/server": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0"
+  }
+}

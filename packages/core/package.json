@@ -1,0 +1,69 @@
+{
+  "name": "@evalrace/core",
+  "version": "0.1.0",
+  "description": "Core evaluation engine, Markdown suite parser, 3-layer grading, Pareto/statistical analytics, and plan-tier optimizer for EvalRace.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./types": {
+      "types": "./dist/types.d.ts",
+      "import": "./dist/types.js"
+    },
+    "./plans": {
+      "types": "./dist/plans.d.ts",
+      "import": "./dist/plans.js"
+    },
+    "./markdown": {
+      "types": "./dist/markdown-suite.d.ts",
+      "import": "./dist/markdown-suite.js"
+    },
+    "./brief": {
+      "types": "./dist/decision-brief.d.ts",
+      "import": "./dist/decision-brief.js"
+    },
+    "./evolution": {
+      "types": "./dist/evolution.d.ts",
+      "import": "./dist/evolution.js"
+    }
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [
+    "ai-evals",
+    "llm-evaluation",
+    "agents",
+    "pareto",
+    "openrouter",
+    "mcp"
+  ],
+  "homepage": "https://github.com/tiagoantunespt/evalrace#readme",
+  "bugs": {
+    "url": "https://github.com/tiagoantunespt/evalrace/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tiagoantunespt/evalrace.git",
+    "directory": "packages/core"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "node --import tsx --test 'test/**/*.test.ts'"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0"
+  }
+}

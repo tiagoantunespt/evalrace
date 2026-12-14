@@ -1,0 +1,304 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+:root {
+  /* Warm alabaster & crisp ink — ElevenLabs × Vercel × Slack studio palette */
+  --background: oklch(0.991 0.002 90);
+  --foreground: oklch(0.155 0.006 260);
+  --sidebar: oklch(0.968 0.003 85);
+  --sidebar-foreground: oklch(0.165 0.006 260);
+  --sidebar-border: oklch(0.916 0.004 85);
+  --card: oklch(0.998 0.001 90);
+  --card-foreground: oklch(0.155 0.006 260);
+  --popover: oklch(0.998 0.001 90);
+  --popover-foreground: oklch(0.155 0.006 260);
+  --primary: oklch(0.165 0.005 260);
+  --primary-foreground: oklch(0.992 0.002 90);
+  --secondary: oklch(0.952 0.003 85);
+  --secondary-foreground: oklch(0.22 0.006 260);
+  --muted: oklch(0.958 0.003 85);
+  --muted-foreground: oklch(0.495 0.008 260);
+  --accent: oklch(0.942 0.004 85);
+  --accent-foreground: oklch(0.155 0.006 260);
+
+  /* Restrained semantic tokens — low-chroma surfaces, crisp ink accents */
+  --destructive: oklch(0.51 0.175 24);
+  --destructive-foreground: oklch(0.992 0.002 90);
+  --destructive-soft: oklch(0.97 0.015 24);
+  --destructive-border: oklch(0.885 0.052 24);
+  --frontier: oklch(0.46 0.118 162);
+  --frontier-soft: oklch(0.966 0.016 162);
+  --frontier-border: oklch(0.875 0.048 162);
+  --warning: oklch(0.52 0.125 65);
+  --warning-soft: oklch(0.974 0.018 78);
+  --warning-border: oklch(0.892 0.054 75);
+  --live: oklch(0.45 0.135 264);
+  --live-soft: oklch(0.964 0.014 264);
+  --live-border: oklch(0.872 0.045 264);
+
+  /* Vercel-sharp hairlines */
+  --border: oklch(0.912 0.004 85);
+  --input: oklch(0.882 0.005 85);
+  --ring: oklch(0.165 0.005 260);
+
+  /* Refined chart palette */
+  --chart-1: oklch(0.46 0.118 162);
+  --chart-2: oklch(0.45 0.135 264);
+  --chart-3: oklch(0.58 0.135 65);
+  --chart-4: oklch(0.51 0.175 24);
+  --chart-5: oklch(0.52 0.015 255);
+
+  --radius: 0.75rem;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@theme inline {
+  --font-display: "Schibsted Grotesk", "Geist", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Geist", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-destructive-border: var(--destructive-border);
+  --color-frontier: var(--frontier);
+  --color-frontier-soft: var(--frontier-soft);
+  --color-frontier-border: var(--frontier-border);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-border: var(--warning-border);
+  --color-live: var(--live);
+  --color-live-soft: var(--live-soft);
+  --color-live-border: var(--live-border);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html {
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--background);
+    color: var(--foreground);
+    letter-spacing: -0.006em;
+  }
+  h1,
+  h2 {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Purposeful subtle entrance animation */
+@keyframes studio-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.studio-enter {
+  animation: studio-enter 280ms var(--ease-out-expo) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-enter {
+    animation: none;
+  }
+  .race-packet-motion {
+    display: none;
+  }
+  .race-live-pulse {
+    animation: none !important;
+  }
+}
+
+@keyframes race-feed-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.race-feed-item {
+  animation: race-feed-in 220ms var(--ease-out-expo) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .race-feed-item {
+    animation: none;
+  }
+}
+
+/* Quiet minimal scrollbars */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: color-mix(in oklch, var(--foreground) 12%, transparent);
+  border-radius: 9999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklch, var(--foreground) 22%, transparent);
+}
+
+/* Studio React Flow refinements */
+.react-flow__pane {
+  cursor: grab;
+}
+.react-flow__pane:active {
+  cursor: grabbing;
+}
+.react-flow__controls {
+  box-shadow: 0 2px 10px rgba(15, 15, 20, 0.05);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--card);
+}
+.react-flow__controls-button {
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+}
+.react-flow__controls-button:hover {
+  background: var(--muted);
+}
+.react-flow__minimap {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--card);
+}
+.react-flow__attribution {
+  display: none;
+}
+
+/* Clean Markdown answer typography inside the Answer & Diff Drawer */
+.eval-prose {
+  font-size: 0.875rem;
+  line-height: 1.7;
+  color: var(--foreground);
+}
+.eval-prose h1,
+.eval-prose h2,
+.eval-prose h3 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin-top: 1.1rem;
+  margin-bottom: 0.45rem;
+}
+.eval-prose p {
+  margin-bottom: 0.7rem;
+}
+.eval-prose ul,
+.eval-prose ol {
+  padding-left: 1.25rem;
+  margin-bottom: 0.7rem;
+}
+.eval-prose ul {
+  list-style-type: disc;
+}
+.eval-prose ol {
+  list-style-type: decimal;
+}
+.eval-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  background: var(--muted);
+  padding: 0.1rem 0.38rem;
+  border-radius: 6px;
+}
+.eval-prose pre {
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  margin-bottom: 0.85rem;
+}
+.eval-prose pre code {
+  background: transparent;
+  padding: 0;
+}
+.eval-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.85rem 0;
+  font-size: 0.8125rem;
+}
+.eval-prose th,
+.eval-prose td {
+  border: 1px solid var(--border);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+}
+.eval-prose th {
+  background: var(--muted);
+  font-weight: 500;
+}

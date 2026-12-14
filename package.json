@@ -1,0 +1,27 @@
+{
+  "name": "evalrace-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,magenta \"npm --workspace @evalrace/server run dev\" \"npm --workspace @evalrace/web run dev\"",
+    "build": "npm --workspace @evalrace/core run build && npm --workspace @evalrace/server run build && npm --workspace @evalrace/web run build && npm --workspace evalrace run build",
+    "typecheck": "npm --workspace @evalrace/core run typecheck && npm --workspace @evalrace/server run typecheck && npm --workspace @evalrace/web run typecheck && npm --workspace evalrace run typecheck",
+    "test": "npm --workspace @evalrace/core run test && npm --workspace @evalrace/server run test",
+    "check": "npm run build && npm run typecheck && npm test",
+    "clean": "node -e \"const fs=require('node:fs');for(const p of ['packages/core/dist','packages/server/dist','packages/web/dist','packages/cli/dist','packages/cli/web-dist','packages/web/tsconfig.tsbuildinfo','packages/server/src/mcp-app/generated-html.ts'])fs.rmSync(p,{recursive:true,force:true})\"",
+    "start": "node packages/cli/dist/index.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}
