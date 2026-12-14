@@ -119,5 +119,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            gh release create "${GITHUB_REF_NAME}" --title "EvalRace ${GITHUB_REF_NAME}" --generate-notes
+            node -e '
+              const fs = require("node:fs");
+              const tag = process.env.GITHUB_REF_NAME;
+              const ver = tag.replace(/^v/, "");
+              const md = fs.existsSync("CHANGELOG.md") ? fs.readFileSync("CHANGELOG.md", "utf8") : "";
+              const sections = md.split(/^## \[/m).slice(1);
+              const hit = sections.find((s) => s.startsWith(`${ver}]`));
+              const body = hit ? hit.slice(hit.indexOf("\n") + 1).trim() : "";
+              if (body) {
+                fs.writeFileSync("/tmp/release-notes.md", body + "\n", "utf8");
+              }
+            '
+            if [ -s /tmp/release-notes.md ]; then
+              gh release create "${GITHUB_REF_NAME}" --title "EvalRace ${GITHUB_REF_NAME}" --notes-file /tmp/release-notes.md
+            else
+              gh release create "${GITHUB_REF_NAME}" --title "EvalRace ${GITHUB_REF_NAME}" --generate-notes
+            fi
           fi
