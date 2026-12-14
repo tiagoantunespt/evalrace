@@ -1,6 +1,8 @@
 import path from "node:path"
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
+import {
+  McpServer,
+  WebStandardStreamableHTTPServerTransport,
+} from "@modelcontextprotocol/server"
 import {
   registerAppResource,
   registerAppTool,
@@ -2000,7 +2002,7 @@ function createEvalRaceMcpServer(deps: McpDeps): McpServer {
     async () => {
       const structured = buildVisualizerStructured({ view: "overview" })
       return {
-        content: [{ type: "text", text: JSON.stringify({ ok: true }) }],
+        content: [{ type: "text" as const, text: JSON.stringify({ ok: true }) }],
         structuredContent: structured,
       }
     },
